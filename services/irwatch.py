@@ -102,6 +102,7 @@ def add(market: str, ticker: str, url: str, page: str = "ir") -> tuple[int, str 
         return 0, f"The page couldn't be opened ({exc.__class__.__name__})."
     data = _all()
     data[_key(market, ticker, page)] = {"url": url, "seen": [_h(u) for u, _ in found][:MAX_SEEN],
+                                        "items": [[u, t] for u, t in found[:40]],
                                   "checked": datetime.now(timezone.utc).isoformat(), "links": len(found), "error": ""}
     _save(data)
     return len(found), None
@@ -134,6 +135,7 @@ def check(market: str, ticker: str, page: str = "ir") -> int:
     stored = _store(market, ticker, fresh, "Company newsroom" if page == "news" else "Company website") if fresh else 0
     entry["seen"] = ([_h(u) for u, _ in fresh] + list(entry.get("seen") or []))[:MAX_SEEN]
     entry["links"] = len(found)
+    entry["items"] = [[u, t] for u, t in found[:40]]
     entry["checked"] = datetime.now(timezone.utc).isoformat()
     data[key] = entry
     _save(data)
@@ -363,3 +365,17 @@ def set_website(market: str, ticker: str, url: str) -> None:
     with get_engine().begin() as conn:
         conn.execute(delete(company_sites).where(company_sites.c.market == market, company_sites.c.ticker == ticker))
         conn.execute(insert(company_sites).values(market=market, ticker=ticker, url=url, checked_at=utcnow()))
+
+
+def add_to_filings(market: str, ticker: str, page: str = "ir") -> int:
+    """Put the links already on a watched page into the filings list (no alerts), dated today."""
+    from sqlalchemy import update
+    entry = get(market, ticker, page)
+    if not entry:
+        return 0
+    items = [(u, t) for u, t in entry.get("items") or []]
+    n = _store(market, ticker, items, "Company newsroom" if page == "news" else "Company website")
+    with get_engine().begin() as conn:            # older documents: no alerts for them
+        conn.execute(update(filings).where(filings.c.uid.in_([f"{market}:WEB:{_h(u)}" for u, _ in items]))
+                     .values(notified=True))
+    return n

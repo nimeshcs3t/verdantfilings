@@ -492,9 +492,8 @@ def _investor_page_watch(market: str, comp: dict, site: str | None, open_: bool 
                         + (f" Last check failed: {entry['error']}." if entry.get("error") else ""))
             items = entry.get("items") or []
             if items:
-                html_block('<div class="section">On the page now</div>' + "".join(
-                    f'<div class="news"><a href="{esc(u)}" target="_blank" rel="noopener noreferrer">{esc(t)}</a></div>'
-                    for u, t in items))
+                from .newsfeed import page_items_html
+                html_block('<div class="section">On the page now, by type</div>' + page_items_html(items))
             elif entry.get("links"):
                 st.caption("Click Check now to list the reports on the page here.")
             c1, c2, c3, _ = st.columns([1, 1, 1.4, 1.6])

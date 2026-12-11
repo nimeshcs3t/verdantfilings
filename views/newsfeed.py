@@ -147,6 +147,35 @@ def render(items: list[dict], limit: int = 80) -> str:
     return "".join(rows) or '<div class="empty">Nothing matches these filters.</div>'
 
 
+def page_items_html(items: list, limit: int = 40) -> str:
+    """A watched page's items grouped by type, newest first: date, title, summary and the full text where the site
+    gives it."""
+    norm = []
+    for i in items[:limit]:
+        if isinstance(i, dict):
+            norm.append(i)
+        else:                                              # older stored format: [link, title]
+            from services.irwatch import kind_of
+            norm.append({"link": i[0], "title": i[1], "date": "", "summary": "", "text": "", "type": kind_of(i[1])})
+    groups: dict = {}
+    for i in sorted(norm, key=lambda x: x.get("date") or "", reverse=True):
+        groups.setdefault(i.get("type") or "Other news", []).append(i)
+    order = [t for t, _ in __import__("services.irwatch", fromlist=["TYPES"]).TYPES] + ["Reports & documents", "Other news"]
+    out = []
+    for t in sorted(groups, key=lambda g: order.index(g) if g in order else 99):
+        rows = []
+        for i in groups[t]:
+            text = i.get("text") or ""
+            more = (f'<details class="pi-more"><summary>Full text</summary><div>{esc(text)}</div></details>'
+                    if len(text) > len(i.get("summary") or "") + 40 else "")
+            rows.append(f'<div class="pi"><span class="pi-d">{esc(i.get("date") or "")}</span><div>'
+                        f'<a href="{esc(i["link"])}" target="_blank" rel="noopener noreferrer">{esc(i["title"])}</a>'
+                        + (f'<div class="pi-s">{esc(i["summary"][:300])}</div>' if i.get("summary") else "")
+                        + more + "</div></div>")
+        out.append(f'<div class="pi-type">{esc(t)} <span>{len(groups[t])}</span></div>' + "".join(rows))
+    return "".join(out)
+
+
 def on_pages_now(cos: dict, picked: set | None = None) -> str:
     """What's on each watched investor page and newsroom right now, grouped by company (links have no dates)."""
     from services import irwatch
@@ -159,8 +188,7 @@ def on_pages_now(cos: dict, picked: set | None = None) -> str:
             e = watched.get(f"{m}:{t}{page}")
             if not e or not e.get("items"):
                 continue
-            rows = "".join(f'<div class="news"><a href="{esc(u)}" target="_blank" rel="noopener noreferrer">{esc(x)}</a></div>'
-                           for u, x in e["items"][:15])
+            rows = page_items_html(e["items"])
             blocks.append(f'<div class="pane-h" style="margin-top:10px">{esc(name)} ({esc(t)}) · {label}'
                           f'<span><a href="{esc(e["url"])}" target="_blank" rel="noopener noreferrer">open page ↗</a></span></div>{rows}')
     return "".join(blocks)

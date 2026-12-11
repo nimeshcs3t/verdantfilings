@@ -145,3 +145,22 @@ def render(items: list[dict], limit: int = 80) -> str:
                     f'{" · " + esc(relative_time(i["published"])) if i.get("published") else ""}</span></div>'
                     f'<a href="{link}" target="_blank" rel="noopener noreferrer">{esc(i.get("title") or "")}</a>{orig}</div>')
     return "".join(rows) or '<div class="empty">Nothing matches these filters.</div>'
+
+
+def on_pages_now(cos: dict, picked: set | None = None) -> str:
+    """What's on each watched investor page and newsroom right now, grouped by company (links have no dates)."""
+    from services import irwatch
+    watched = irwatch.watched()
+    blocks = []
+    for (m, t), name in sorted(cos.items(), key=lambda kv: (kv[1] or "").lower()):
+        if picked and t not in picked:
+            continue
+        for page, label in (("", "Investor page"), ("#news", "Newsroom")):
+            e = watched.get(f"{m}:{t}{page}")
+            if not e or not e.get("items"):
+                continue
+            rows = "".join(f'<div class="news"><a href="{esc(u)}" target="_blank" rel="noopener noreferrer">{esc(x)}</a></div>'
+                           for u, x in e["items"][:15])
+            blocks.append(f'<div class="pane-h" style="margin-top:10px">{esc(name)} ({esc(t)}) · {label}'
+                          f'<span><a href="{esc(e["url"])}" target="_blank" rel="noopener noreferrer">open page ↗</a></span></div>{rows}')
+    return "".join(blocks)

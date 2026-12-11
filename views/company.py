@@ -490,7 +490,18 @@ def _investor_page_watch(market: str, comp: dict, site: str | None, open_: bool 
             st.markdown(f"Watching [{esc(entry['url'])}]({entry['url']}). Last check {when} UTC, "
                         f"{entry.get('links', 0)} report links on the page."
                         + (f" Last check failed: {entry['error']}." if entry.get("error") else ""))
-            c1, c2, _ = st.columns([1, 1, 2])
+            items = entry.get("items") or []
+            if items:
+                html_block('<div class="section">On the page now</div>' + "".join(
+                    f'<div class="news"><a href="{esc(u)}" target="_blank" rel="noopener noreferrer">{esc(t)}</a></div>'
+                    for u, t in items))
+            elif entry.get("links"):
+                st.caption("Click Check now to list the reports on the page here.")
+            c1, c2, c3, _ = st.columns([1, 1, 1.4, 1.6])
+            if items and c3.button("Add these to my filings", key=f"irw-addall-{ticker}", icon=":material/playlist_add:",
+                                   help="Copies the links above into your filings list, dated today, without alerts."):
+                n = irwatch.add_to_filings(market, ticker)
+                st.toast(f"Added {n} to your filings." if n else "They're already in your filings.")
             if c1.button("Check now", key=f"irw-check-{ticker}", icon=":material/refresh:"):
                 with st.spinner("Checking the page"):
                     n = irwatch.check(market, ticker)

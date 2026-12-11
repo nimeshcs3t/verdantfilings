@@ -35,6 +35,11 @@ def page() -> None:
     counts = {k: sum(1 for i in items if i["kind"] == k) for k in kinds}
     st.caption(f"{len(items)} items · " + " · ".join(f"{k} {n}" for k, n in counts.items() if n))
     html_block(newsfeed.render(items, 150))
+    if "Investor pages" in kinds:
+        now = newsfeed.on_pages_now(chosen, {t for _, t in chosen} if picked else None)
+        if now:
+            with st.expander("On your companies' investor pages and newsrooms now", icon=":material/list:"):
+                html_block(now)
     with st.expander("Investor pages and the IR inbox", icon=":material/settings:"):
         ir_setup(user, cos)
 

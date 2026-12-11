@@ -38,6 +38,13 @@ def page() -> None:
                     f"{n_pages} pages are watched now. New links show here from the next hourly check. For IR emails, "
                     "set up the IR inbox (see the install notes).")
         html_block(newsfeed.render(items, 200))
+        now = newsfeed.on_pages_now(chosen, {t for _, t in chosen} if picked else None)
+        with st.expander("On each company's pages now", icon=":material/list:", expanded=not items):
+            if now:
+                html_block(now)
+            else:
+                st.caption("No pages watched yet, or not checked since this update. Open Pages per company and click "
+                           "Find missing pages, or use Check now on a company's page.")
         links = []
         for (m, t) in (chosen if picked else {}):
             li = irwatch.linkedin(m, t)

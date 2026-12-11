@@ -567,6 +567,13 @@ div[class*="st-key-flag-"] button p { font-size:.7rem !important; }
 .mon th.l, .mon td.l { text-align:left; } .mon tr:hover td { background:#0B0F11; }
 .mon td.tk { color:var(--pine); } .mon td.dim { color:var(--muted); }
 .mon-wrap { overflow-x:auto; }
+/* journal timeline */
+.st-key-j-timeline { border-left:2px solid var(--rule-strong); padding-left:14px !important; }
+.tl-day { color:var(--cyan); font-size:.78rem; text-transform:uppercase; letter-spacing:.05em; margin:10px 0 2px -2px; }
+div[class*="st-key-tl-item-"] { position:relative; }
+.tl-dot { position:absolute; left:-21px; top:12px; width:10px; height:10px; border-radius:50%; border:2px solid #000; }
+.tl-trend { font-size:.8rem; padding:4px 0; border-bottom:1px solid #111517; }
+.tl-trend b { color:var(--pine); margin-right:8px; } .tl-trend .dim { color:var(--muted); font-size:.72rem; }
 /* news stream */
 .nf { padding:7px 0; border-bottom:1px solid #111517; }
 .nf-top { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:2px; }

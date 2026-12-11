@@ -238,6 +238,27 @@ def metrics(market: str, ticker: str) -> dict:
     return out
 
 
+def since_added(market: str, ticker: str, day) -> tuple[float | None, float | None]:
+    """(closing price on the day the idea was added, change since then as a fraction). The first close on or after
+    that day; None when there's no price history."""
+    from . import portfolio
+    if not day:
+        return None, None
+    years = max(1, (date.today() - day).days / 365 + 0.1)
+    try:
+        hist = portfolio.price_history(market, ticker, years=years)
+    except Exception:
+        return None, None
+    if not hist:
+        return None, None
+    then = next((v for d, v in hist if d >= day and v), None)
+    if then is None:                    # added on a weekend or today, before a close: use the last close before
+        then = next((v for d, v in reversed(hist) if d <= day and v), None)
+    if then is None:
+        return None, None
+    return then, hist[-1][1] / then - 1
+
+
 def insider_net(market: str, ticker: str) -> float | None:
     from .insiders import recent, summary
     try:

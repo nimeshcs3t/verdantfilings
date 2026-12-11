@@ -418,7 +418,7 @@ def run_once() -> dict:
                  ("financials", financials.refresh, 360), ("briefs", briefs.refresh, 360), ("logos", logos.refresh, 360),
                  ("fair_value", _fair_value_alerts, 30), ("journal", journal.send_reminders, 60),
                  ("report_notes", notes.refresh, 60), ("insider_alerts", signals.send_insider_alerts, 60),
-                 ("morning", digests.morning_briefs, 0), ("market_events", screener.collect_events, 30),
+                 ("morning", digests.morning_briefs, 0), ("earnings_reminders", digests.earnings_reminders, 0), ("market_events", screener.collect_events, 30),
                  ("mentions", connections.scan_mentions_auto, 30),
                  ("monthly", digests.monthly_reports, 0), ("prices", _refresh_prices, 60)]
         # IPOs run in their own job (ipo_worker.py, workflow "IPO calendar"), so a slow run here can't skip them.

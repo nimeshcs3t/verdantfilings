@@ -104,16 +104,104 @@ def morning_briefs() -> int:
                       + (f", last session {today * 100:+.2f}%" if today is not None else "")]
             lines += [f"• {esc(r['name'])} {r['day'] * 100:+.1f}%" for r in movers]
         overnight = _filings(pairs, since_created=utcnow() - timedelta(hours=18))
-        lines += ["", f"<b>Overnight filings</b> ({len(overnight)})"]
+        emails = [r for r in overnight if ":MAIL:" in r["uid"]]
+        pages = [r for r in overnight if ":WEB:" in r["uid"]]
+        regular = [r for r in overnight if r not in emails and r not in pages]
+        lines += ["", f"<b>Overnight filings</b> ({len(regular)}, most important first)"]
         lines += [f"• [{importance_label(r['score'])}] {esc(r['company_name'])}: "
-                  f'<a href="{html.escape(r["url"])}">{esc(r["title_en"])}</a>' for r in overnight[:10]] or ["• None"]
+                  f'<a href="{html.escape(r["url"])}">{esc(r["title_en"])}</a>' for r in regular[:10]] or ["• None"]
+        if emails or pages:
+            lines += ["", f"<b>IR emails and investor pages</b> ({len(emails) + len(pages)})"]
+            lines += [f'• {esc(r["company_name"])}: <a href="{html.escape(r["url"] or "")}">{esc(r["title_en"])}</a>'
+                      for r in (emails + pages)[:8]]
+        lines += _insider_lines(pairs)
+        lines += _mover_lines(pairs)
         dates = [e for e in upcoming(pairs, days=1)] + [e for e in expected_results(pairs, now.date(), now.date() + timedelta(days=6))
-                                                         if e.get("estimate")]
+                                                         ]
+        seen_d = set()
+        dates = [e for e in dates if not ((e["ticker"], e["event_date"], e["label"]) in seen_d or seen_d.add((e["ticker"], e["event_date"], e["label"])))]
         if dates:
             lines += ["", "<b>Coming up</b>"] + [f"• {e['event_date']:%a %d %b} {esc(e['company_name'])}: {esc(e['label'])}"
                                                  for e in dates[:8]]
         sent += deliver.send(u["id"], f"Morning brief {now:%d %b}", "\n".join(lines))
         set_state(key, now.date().isoformat())
+    return sent
+
+
+def _insider_lines(pairs) -> list[str]:
+    """Insider trades in the member's companies reported since yesterday, as one-line sentences."""
+    from core.db import insider_tx
+    from views.insiders_page import sentence
+    if not pairs:
+        return []
+    since = date.today() - timedelta(days=2)
+    with get_engine().connect() as conn:
+        rows = conn.execute(select(insider_tx, filings.c.company_name, filings.c.url, filings.c.filed_date)
+                            .select_from(insider_tx.join(filings, filings.c.uid == insider_tx.c.uid))
+                            .where(filings.c.filed_date >= since, insider_tx.c.seq >= 0)
+                            .order_by(filings.c.filed_date.desc())).mappings().all()
+    rows = [r for r in rows if (r["market"], r["ticker"]) in set(pairs)]
+    if not rows:
+        return []
+    out = ["", f"<b>Insider trades</b> ({len(rows)})"]
+    for r in rows[:8]:
+        out.append(f'• {esc(r["company_name"])}: <a href="{html.escape(r["url"] or "")}">'
+                   f'{esc(sentence(r["market"], r["person"], r["role"], r["code"], r["shares"], r["price"]))}</a>')
+    return out
+
+
+def _mover_lines(pairs, threshold: float = 0.04) -> list[str]:
+    """Followed companies that moved more than `threshold` in the last session."""
+    from . import portfolio
+    moves = []
+    for m, t in pairs[:60]:
+        try:
+            h = portfolio.price_history(m, t, years=0.1)
+        except Exception:
+            continue
+        if len(h) >= 2 and h[-2][1]:
+            mv = h[-1][1] / h[-2][1] - 1
+            if abs(mv) >= threshold:
+                moves.append((mv, m, t))
+    if not moves:
+        return []
+    moves.sort(key=lambda x: -abs(x[0]))
+    return ["", "<b>Big moves</b> (last session, 4% or more)"] + [f"• {esc(t)} {mv * 100:+.1f}%" for mv, m, t in moves[:8]]
+
+
+def earnings_reminders() -> int:
+    """The day before a followed company reports: a reminder with what analysts expect."""
+    from . import consensus
+    sent = 0
+    for u in _members():
+        prefs = settings.get(u["id"])
+        if prefs.get("earnings_reminders") is False:
+            continue
+        now = _now(u["id"])
+        if now.hour < 8:
+            continue
+        tomorrow = now.date() + timedelta(days=1)
+        rows = [r for r in consensus.calendar(_pairs(u["id"]), days=2) if r["date"] == tomorrow]
+        for r in rows:
+            key = f"er:{u['id']}:{r['market']}:{r['ticker']}:{tomorrow}"
+            if get_state(key):
+                continue
+            exp = []
+            if r.get("eps_avg") is not None:
+                exp.append(f"EPS {r['eps_avg']:.2f} {r.get('currency') or ''}".strip()
+                           + (f" (range {r['eps_low']:.2f} to {r['eps_high']:.2f})" if r.get("eps_low") is not None else ""))
+            if r.get("rev_avg"):
+                exp.append(f"revenue {r['rev_avg'] / 1e6:,.0f}m")
+            if r.get("analysts"):
+                exp.append(f"{int(r['analysts'])} analysts")
+            src_txt = {"Announced": "announced", "Estimated": "estimated from past reports", "Yahoo": "from Yahoo Finance"}.get(r["source"], "")
+            text = (f"<b>Results tomorrow</b> ({tomorrow:%a %d %b}, date {src_txt})\n"
+                    f"{esc(r['company'])} ({esc(r['ticker'])})\n"
+                    + (f"Expected: {esc(', '.join(exp))}" if exp else "No consensus estimate is available.")
+                    + (f"\nLast quarter: EPS {r['last_eps']:.2f} vs {r['last_est']:.2f} expected"
+                       if r.get("last_eps") is not None and r.get("last_est") is not None else ""))
+            sent += deliver.send(u["id"], f"Results tomorrow: {r['company']}", text, kind="alert")
+            set_state(key, "1")
     return sent
 
 

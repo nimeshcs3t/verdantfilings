@@ -49,8 +49,12 @@ def watched() -> dict:
     return _all()
 
 
-def get(market: str, ticker: str) -> dict | None:
-    return _all().get(f"{market}:{ticker}")
+def _key(market: str, ticker: str, page: str = "ir") -> str:
+    return f"{market}:{ticker}" + ("" if page == "ir" else f"#{page}")
+
+
+def get(market: str, ticker: str, page: str = "ir") -> dict | None:
+    return _all().get(_key(market, ticker, page))
 
 
 def _h(url: str) -> str:
@@ -87,7 +91,7 @@ def links(url: str) -> list[tuple[str, str]]:
     return out
 
 
-def add(market: str, ticker: str, url: str) -> tuple[int, str | None]:
+def add(market: str, ticker: str, url: str, page: str = "ir") -> tuple[int, str | None]:
     """Start watching a page: record what is on it now. Returns (report links found, error)."""
     url = url.strip()
     if not re.match(r"^https?://[^\s/]+\.[^\s]+", url):
@@ -97,22 +101,22 @@ def add(market: str, ticker: str, url: str) -> tuple[int, str | None]:
     except requests.RequestException as exc:
         return 0, f"The page couldn't be opened ({exc.__class__.__name__})."
     data = _all()
-    data[f"{market}:{ticker}"] = {"url": url, "seen": [_h(u) for u, _ in found][:MAX_SEEN],
+    data[_key(market, ticker, page)] = {"url": url, "seen": [_h(u) for u, _ in found][:MAX_SEEN],
                                   "checked": datetime.now(timezone.utc).isoformat(), "links": len(found), "error": ""}
     _save(data)
     return len(found), None
 
 
-def remove(market: str, ticker: str) -> None:
+def remove(market: str, ticker: str, page: str = "ir") -> None:
     data = _all()
-    data.pop(f"{market}:{ticker}", None)
+    data.pop(_key(market, ticker, page), None)
     _save(data)
 
 
-def check(market: str, ticker: str) -> int:
+def check(market: str, ticker: str, page: str = "ir") -> int:
     """Store links that weren't on the page before as new filings. Returns how many."""
     data = _all()
-    key = f"{market}:{ticker}"
+    key = _key(market, ticker, page)
     entry = data.get(key)
     if not entry:
         return 0
@@ -127,7 +131,7 @@ def check(market: str, ticker: str) -> int:
         return 0
     seen = set(entry.get("seen") or [])
     fresh = [(u, t) for u, t in found if _h(u) not in seen][:MAX_NEW]
-    stored = _store(market, ticker, fresh) if fresh else 0
+    stored = _store(market, ticker, fresh, "Company newsroom" if page == "news" else "Company website") if fresh else 0
     entry["seen"] = ([_h(u) for u, _ in fresh] + list(entry.get("seen") or []))[:MAX_SEEN]
     entry["links"] = len(found)
     entry["checked"] = datetime.now(timezone.utc).isoformat()
@@ -136,7 +140,7 @@ def check(market: str, ticker: str) -> int:
     return stored
 
 
-def _store(market: str, ticker: str, items: list[tuple[str, str]]) -> int:
+def _store(market: str, ticker: str, items: list[tuple[str, str]], filer: str = "Company website") -> int:
     from sources import get_source
     from .translate import looks_english, translate_lines
     src = get_source(market)
@@ -153,7 +157,7 @@ def _store(market: str, ticker: str, items: list[tuple[str, str]]) -> int:
     for url, text in items:
         row = dict(uid=f"{market}:WEB:{_h(url)}", market=market, ticker=ticker, company_name=name_en,
                    filed_date=today, title_local=text, title_en=english.get(text) or text,
-                   filer="Company website", url=url, notified=False, created_at=utcnow())
+                   filer=filer, url=url, notified=False, created_at=utcnow())
         try:
             with get_engine().begin() as conn:
                 conn.execute(insert(filings).values(**row))
@@ -167,9 +171,10 @@ def refresh() -> int:
     """Worker step: check every watched investor page."""
     total = 0
     for key in list(_all()):
-        market, ticker = key.split(":", 1)
+        base, _, page = key.partition("#")
+        market, ticker = base.split(":", 1)
         try:
-            total += check(market, ticker)
+            total += check(market, ticker, page or "ir")
         except Exception as exc:
             log.warning("investor page check failed for %s: %s", key, exc)
     return total
@@ -231,6 +236,100 @@ def find_page(site: str) -> tuple[str | None, int]:
         if best_n >= 12:
             break
     return (best, best_n) if best_n >= 3 else (None, best_n)
+
+
+NEWS_PATHS = ["/news", "/newsroom", "/en/news", "/media", "/press", "/en/media", "/press-releases", "/media/news",
+              "/en/newsroom", "/company/news"]
+NEWS_WORDS = re.compile(r"\bnews\b|newsroom|press|media|보도자료|뉴스|חדשות|uutiset|nyheter|presse|notizie|noticias", re.I)
+
+
+def find_newsroom(site: str, not_this: str | None = None) -> str | None:
+    site = site.rstrip("/")
+    cands = []
+    try:
+        r = requests.get(site, headers=HEADERS, timeout=20)
+        for m in re.finditer(r"<a\b[^>]*?href\s*=\s*[\"']([^\"'#]+)[\"'][^>]*>(.*?)</a>", r.text[:800000], re.S | re.I):
+            t = " ".join(re.sub(r"<[^>]+>", " ", m.group(2)).split())
+            if NEWS_WORDS.search(t) and len(t) < 40:
+                cands.append(urljoin(r.url, m.group(1)))
+    except requests.RequestException:
+        pass
+    cands += [site + p for p in NEWS_PATHS]
+    best, best_n = None, 0
+    for url in list(dict.fromkeys(cands))[:10]:
+        if not_this and url.rstrip("/") == not_this.rstrip("/"):
+            continue
+        try:
+            n = len(links(url))
+        except requests.RequestException:
+            continue
+        if n > best_n:
+            best, best_n = url, n
+    return best if best_n >= 3 else None
+
+
+def linkedin(market: str, ticker: str) -> str | None:
+    try:
+        return (json.loads(get_state("linkedin") or "{}")).get(f"{market}:{ticker}")
+    except ValueError:
+        return None
+
+
+def set_linkedin(market: str, ticker: str, url: str | None) -> None:
+    try:
+        data = json.loads(get_state("linkedin") or "{}")
+    except ValueError:
+        data = {}
+    if url:
+        data[f"{market}:{ticker}"] = url.strip()
+    else:
+        data.pop(f"{market}:{ticker}", None)
+    set_state("linkedin", json.dumps(data))
+
+
+def wikidata_linkedin(name: str) -> str | None:
+    """The company's LinkedIn page from Wikidata (property P4264, LinkedIn company ID)."""
+    try:
+        hdr = {"User-Agent": "VerdantTerminal/1.0 (personal research tool)"}
+        r = requests.get("https://www.wikidata.org/w/api.php", params={"action": "wbsearchentities", "search": name,
+                         "language": "en", "type": "item", "limit": 5, "format": "json"}, headers=hdr, timeout=15)
+        ids = [h["id"] for h in r.json().get("search", [])]
+        if not ids:
+            return None
+        r = requests.get("https://www.wikidata.org/w/api.php", params={"action": "wbgetentities", "ids": "|".join(ids),
+                         "props": "claims", "format": "json"}, headers=hdr, timeout=15)
+        for qid in ids:
+            for c in (r.json().get("entities", {}).get(qid, {}).get("claims") or {}).get("P4264", []):
+                v = c.get("mainsnak", {}).get("datavalue", {}).get("value")
+                if isinstance(v, str) and v:
+                    return f"https://www.linkedin.com/company/{v}/"
+    except (requests.RequestException, ValueError, KeyError):
+        return None
+    return None
+
+
+def auto_all(market: str, ticker: str) -> dict:
+    """Find the investor page, newsroom and LinkedIn page for one company. Returns what was found."""
+    from .logos import website
+    found = {"ir": None, "news": None, "linkedin": None}
+    with get_engine().connect() as conn:
+        name = conn.execute(select(companies.c.name_en).where(companies.c.market == market,
+                                                              companies.c.ticker == ticker)).scalar()
+    found["ir"] = auto_watch(market, ticker)
+    site = website(market, ticker) or (wikidata_site(name) if name else None)
+    if site and not get(market, ticker, "news"):
+        page = find_newsroom(site, not_this=found["ir"])
+        if page:
+            n, err = add(market, ticker, page, "news")
+            found["news"] = page if n and not err else None
+    elif get(market, ticker, "news"):
+        found["news"] = get(market, ticker, "news")["url"]
+    if not linkedin(market, ticker) and name:
+        li = wikidata_linkedin(name)
+        if li:
+            set_linkedin(market, ticker, li)
+    found["linkedin"] = linkedin(market, ticker)
+    return found
 
 
 def auto_watch(market: str, ticker: str) -> str | None:

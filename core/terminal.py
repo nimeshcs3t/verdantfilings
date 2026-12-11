@@ -17,7 +17,7 @@ from .db import as_utc, companies, get_engine, run_log, utcnow
 TABS = [("today", "Today", "F1"), ("portfolio", "Portfolio", "F2"), ("filings", "Filings", "F3"),
         ("journal", "Journal", "F4"), ("company", "Company", "F5"), ("watchlist", "Watchlist", "F6"),
         ("ideas", "Ideas", "F7"), ("banks", "Bank reports", "F8"), ("substack", "Substack", "F9"),
-        ("news", "News", "F10"), ("insiders", "Insiders", ""), ("ipos", "IPOs", ""), ("calendar", "Calendar", ""),
+        ("news", "News", "F10"), ("ir", "IR", ""), ("insiders", "Insiders", ""), ("ipos", "IPOs", ""), ("calendar", "Calendar", ""),
         ("screener", "Screener", ""), ("compare", "Compare", ""), ("search", "Search", ""),
         ("account", "Account", ""), ("admin", "Admin", "")]
 
@@ -34,6 +34,8 @@ ALIASES = {
     "journal": "journal", "j": "journal", "notes": "journal", "search": "search", "s": "search", "find": "search",
     "account": "account", "acct": "account", "settings": "account", "admin": "admin",
     "banks": "banks", "bank": "banks", "research": "banks", "sellside": "banks", "brokers": "banks",
+    "ir": "ir", "investor": "ir", "investors": "ir", "emails": "ir",
+    "earnings": "calendar", "results": "calendar",
     "news": "news", "n": "news", "headlines": "news", "defence": "news", "defense": "news",
     "substack": "substack", "subs": "substack", "newsletters": "substack", "blogs": "substack",
 }

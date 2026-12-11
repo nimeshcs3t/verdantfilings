@@ -10,6 +10,8 @@ from core.config import get_secret
 from .base import Company, Filing, FilingSource
 from .doctext import html_text
 from .webhttp import PoliteClient
+import logging
+log = logging.getLogger(__name__)
 
 NEWS = "https://api.news.eu.nasdaq.com/news/query.action"
 BASE_PARAMS = {"type": "json", "showAttachments": "true", "showCnsSpecific": "true", "showCompany": "true",
@@ -112,27 +114,68 @@ class NordicSource(FilingSource):
         return []
 
     def _items(self, company: Company, start: date, end: date) -> list[dict]:
-        """By company name as Nasdaq writes it (tried: the full name, e.g. 'Sensofusion Oyj', then the short name),
-        then by a text search kept to that company's releases."""
+        """By company name as Nasdaq writes it, trying the name the app knows, the exchange's current listing name, and
+        the short name with the usual legal endings (companies get renamed: 'Clavister Holding AB' is now 'Clavister
+        AB'), then a text search kept to that company's releases. The name that works is remembered."""
         dates = {"fromDate": f"{start}", "toDate": f"{end}"}
-        for name in dict.fromkeys(n for n in (company.name_local, company.source_id) if n):
+        tried = set()
+        names = self._names(company)
+        from core.usage import get_state, set_state
+        from datetime import datetime as _dt, timezone as _tz
+        key = f"nordic_names:{company.market}:{company.ticker}"
+        last = get_state(key)
+        if last and (_dt.now(_tz.utc) - _dt.fromisoformat(last)).total_seconds() < 86400:
+            names = names[:2]               # quiet company, alternatives tried today already: just the known names
+        else:
+            set_state(key, _dt.now(_tz.utc).isoformat())
+        for name in names:
+            if name.lower() in tried:
+                continue
+            tried.add(name.lower())
             items = self._query(company=name, **dates)
             if items:
+                if name != company.source_id:
+                    self._remember(company, name)
                 return items
-        core = (company.source_id or company.name_local).split(" ")[0].lower()
-        return [i for i in self._query(freeText=company.source_id or company.name_local, **dates)
-                if (i.get("company") or "").lower().startswith(core)]
+        core = _core(company.source_id or company.name_local).split(" ")[0].lower()
+        hits = [i for i in self._query(freeText=core, **dates) if (i.get("company") or "").lower().startswith(core)]
+        if hits:
+            real = hits[0].get("company")
+            if real and real != company.source_id:
+                self._remember(company, real)
+        return hits
 
-    def _filing(self, i: dict, company: Company) -> Filing | None:
+    LEGAL = ["AB", "AB (publ)", "Oyj", "Oyj Abp", "ASA", "A/S", "hf.", "AS", "Holding AB", "Group AB"]
+
+    def _names(self, company: Company) -> list[str]:
+        names = [company.source_id, company.name_local]
         try:
-            when = datetime.strptime(str(i.get("published") or i.get("releaseTime"))[:10], "%Y-%m-%d").date()
-        except ValueError:
-            return None
-        title = " ".join((i.get("headline") or "").split())
-        english = title if i.get("language") == "en" else ""
-        return Filing(uid=f"{self.market}:{i.get('disclosureId')}", market=self.market, ticker=company.ticker,
-                      company_name=company.name_en, filed_date=when, title_local=title,
-                      filer=i.get("cnsCategory") or "", url=i.get("messageUrl") or "", title_en=english)
+            from sqlalchemy import select
+            from core.db import get_engine, listed_companies
+            with get_engine().connect() as conn:
+                listed = conn.execute(select(listed_companies.c.name_local, listed_companies.c.source_id).where(
+                    listed_companies.c.market == self.market, listed_companies.c.ticker == company.ticker)).first()
+            if listed:
+                names += [listed[1], listed[0]]
+        except Exception:
+            pass
+        names += [_core(n) for n in list(names) if n]
+        base = _core(company.source_id or company.name_local)
+        short = re.sub(r"\b(holding|group|holdings)\b.*$", "", base, flags=re.I).strip()
+        stem = re.sub(r"\s+(ab|oyj|asa|a/s|abp|as|hf\.?)$", "", short, flags=re.I).strip()
+        names += [f"{stem} {end}" for end in self.LEGAL] + [stem]
+        return [n for n in dict.fromkeys(n.strip() for n in names if n and n.strip()) if len(n) >= 3]
+
+    def _remember(self, company: Company, name: str) -> None:
+        """Store the name Nasdaq knows, so the next check finds the company first time."""
+        try:
+            from sqlalchemy import update
+            from core.db import companies, get_engine
+            with get_engine().begin() as conn:
+                conn.execute(update(companies).where(companies.c.market == company.market,
+                                                     companies.c.ticker == company.ticker).values(source_id=name))
+        except Exception as exc:
+            log.info("couldn't store Nasdaq name for %s: %s", company.ticker, exc)
 
     def list_filings(self, company: Company, start: date, end: date) -> list[Filing]:
         items = self._items(company, start, end)

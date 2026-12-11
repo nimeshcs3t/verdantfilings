@@ -17,7 +17,7 @@ def page() -> None:
     from .filings import _pairs
     cos = _pairs(user["id"], ["watchlist", "portfolio", "ideas"])
     kinds = st.pills("Sources", newsfeed.KINDS, selection_mode="multi",
-                     default=["Company news", "Investor pages", "IR emails", "Defence", "Tel Aviv (TV10)"],
+                     default=["Company news", "Press releases", "Investor pages", "IR emails", "Defence", "Tel Aviv (TV10)"],
                      key="nf-kinds") or newsfeed.KINDS
     c1, c2, c3, c4 = st.columns([2.2, 1, 1.6, 1.1], vertical_alignment="bottom")
     labels = {f"{name} ({t})": (m, t) for (m, t), name in sorted(cos.items(), key=lambda kv: (kv[1] or "").lower())}

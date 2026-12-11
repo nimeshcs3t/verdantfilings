@@ -14,8 +14,13 @@ from core.db import filings, get_engine
 from core.ui import esc, relative_time
 from services import news
 
-KINDS = ["Company news", "Investor pages", "IR emails", "Local news", "Defence", "Tel Aviv (TV10)", "Substack"]
-KIND_COLOUR = {"Company news": "var(--ink)", "Investor pages": "var(--pine)", "IR emails": "#FFD24D",
+KINDS = ["Company news", "Press releases", "Investor pages", "IR emails", "Local news", "Defence", "Tel Aviv (TV10)",
+         "Substack"]
+# Newswires companies publish their own releases through.
+WIRES = re.compile(r"business ?wire|pr ?newswire|globe ?newswire|cision|accesswire|newsfile|\bmfn\b|notified|"
+                   r"eqs|dgap|ritzau|newsweb|euronext|nasdaq omx|investegate|rns\b|marketwired|prweb|einpresswire|"
+                   r"newswire|korea ?newswire|press release", re.I)
+KIND_COLOUR = {"Company news": "var(--ink)", "Press releases": "#4DD0E1", "Investor pages": "var(--pine)", "IR emails": "#FFD24D",
                "Local news": "var(--cyan)", "Defence": "#FF8A65", "Tel Aviv (TV10)": "#C792EA", "Substack": "#33D17A"}
 
 
@@ -55,10 +60,16 @@ def collect(user: dict, kinds: list[str], cos: dict, per_company: int = 8) -> li
     from services.pipeline import get_company
     from .components import cached_defence_news, cached_english_news, cached_local_news, cached_tv10
     items = []
-    if "Company news" in kinds:
+    if "Company news" in kinds or "Press releases" in kinds:
+        from services.news import short_name
         for (m, t), name in list(cos.items())[:30]:
-            for i in cached_english_news(name, t, per_company, m):
-                items.append({**i, "kind": "Company news", "company": t, "market": m})
+            short = short_name(name).lower()
+            for i in cached_english_news(name, t, max(per_company, 12) if "Press releases" in kinds else per_company, m):
+                src = (i.get("source") or "")
+                own = bool(WIRES.search(src) or WIRES.search(i.get("link") or "") or (short and short in src.lower()))
+                kind = "Press releases" if own else "Company news"
+                if kind in kinds:
+                    items.append({**i, "kind": kind, "company": t, "market": m})
     if "Local news" in kinds:
         for (m, t), name in list(cos.items())[:12]:
             comp = get_company(m, t, resolve=False) or {}
@@ -125,7 +136,8 @@ def render(items: list[dict], limit: int = 80) -> str:
     rows = []
     for i in items[:limit]:
         colour = KIND_COLOUR.get(i["kind"], "var(--muted)")
-        co = f'<span class="nf-co">{esc(i["company"])}</span>' if i.get("company") else ""
+        co = (f'<a class="nf-co" href="/company?m={esc(i.get("market") or "")}&t={esc(i["company"])}" target="_blank" '
+              f'rel="noopener" title="Open the company page">{esc(i["company"])}</a>') if i.get("company") else ""
         orig = f'<div class="news-orig ko">{esc(i["title_local"])}</div>' if i.get("title_local") else ""
         link = esc(i.get("link") or "#")
         rows.append(f'<div class="nf"><div class="nf-top"><span class="nf-kind" style="color:{colour};border-color:{colour}">'

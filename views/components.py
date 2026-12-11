@@ -87,8 +87,10 @@ def _render_filing(f: dict, key: str, show_company: bool, link_company: bool, co
                                                                               "title_en", "title_local", "filed_date")}
                 nav.go("journal")
             if show_company and link_company:
-                if st.button("Company page", key=f"co-{key}-{f['uid']}", type="tertiary"):
+                if st.button("Company page", key=f"co-{key}-{f['uid']}", type="tertiary",
+                             help="Opens here. The link below opens the company in a new tab."):
                     nav.open_company(f["market"], f["ticker"])
+                st.markdown(f"[Company page in a new tab ↗](/company?m={f['market']}&t={f['ticker']})")
 
 
 def filing_note_form(uid: int, f: dict, key: str, n_notes: int = 0) -> None:

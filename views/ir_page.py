@@ -23,13 +23,20 @@ def page() -> None:
         labels = {f"{n} ({t})": (m, t) for (m, t), n in sorted(cos.items(), key=lambda kv: (kv[1] or "").lower())}
         picked = c1.multiselect("Companies", list(labels), placeholder="All your companies", key="ir-cos")
         days = PERIODS[c2.selectbox("Period", list(PERIODS), index=1, key="ir-days")]
-        kinds = c3.pills("Show", ["Investor pages", "IR emails"], selection_mode="multi",
-                         default=["Investor pages", "IR emails"], key="ir-kinds") or ["Investor pages", "IR emails"]
+        all_k = ["Press releases", "Investor pages", "IR emails"]
+        kinds = c3.pills("Show", all_k, selection_mode="multi", default=all_k, key="ir-kinds") or all_k
         chosen = {labels[p]: cos[labels[p]] for p in picked} or cos
         items = newsfeed.collect(user, kinds, chosen)
         items = newsfeed.apply_filters(newsfeed.dedupe(items), days, False, "",
                                        {t for _, t in chosen} if picked else None)
-        st.caption(f"{len(items)} items. {irmail.status_line().capitalize()}")
+        st.caption(f"{len(items)} items. IR inbox: {irmail.status_line()}")
+        watched = irwatch.watched()
+        n_pages = sum(1 for k in watched if tuple(k.split("#")[0].split(":", 1)) in cos)
+        if not items:
+            st.info("Nothing yet. Press releases come from newswires (Business Wire, GlobeNewswire, Cision and others). "
+                    "For investor pages and newsrooms, open **Pages per company** and click **Find missing pages**: "
+                    f"{n_pages} pages are watched now. New links show here from the next hourly check. For IR emails, "
+                    "set up the IR inbox (see the install notes).")
         html_block(newsfeed.render(items, 200))
         links = []
         for (m, t) in (chosen if picked else {}):
@@ -49,11 +56,14 @@ def companies_tab(cos: dict) -> None:
     for (m, t), name in sorted(cos.items(), key=lambda kv: (kv[1] or "").lower()):
         ir, news = watched.get(f"{m}:{t}"), watched.get(f"{m}:{t}#news")
         li = irwatch.linkedin(m, t)
-        rows.append({"Company": name, "Ticker": t, "Market": m, "Investor page": (ir or {}).get("url"),
+        from services.logos import website
+        rows.append({"Company": name, "Ticker": t, "Market": m, "Website": website(m, t),
+                     "Investor page": (ir or {}).get("url"),
                      "Newsroom": (news or {}).get("url"), "LinkedIn": li.rstrip("/") + "/posts/" if li else None,
                      "Last checked": ((ir or news or {}).get("checked") or "")[:16].replace("T", " ")})
     df = pd.DataFrame(rows)
     st.dataframe(df, hide_index=True, width="stretch", column_config={
+        "Website": st.column_config.LinkColumn(display_text=r"https?://(?:www\.)?([^/]+).*"),
         "Investor page": st.column_config.LinkColumn(display_text="Open"),
         "Newsroom": st.column_config.LinkColumn(display_text="Open"),
         "LinkedIn": st.column_config.LinkColumn(display_text="Posts ↗")})
@@ -87,6 +97,8 @@ def companies_tab(cos: dict) -> None:
             u_ir = st.text_input("Investor page", value=(ir or {}).get("url", ""), placeholder="https://company.com/investors")
             u_news = st.text_input("Newsroom / press releases", value=(news or {}).get("url", ""),
                                    placeholder="https://company.com/news")
+            from services.logos import website
+            u_web = st.text_input("Website", value=website(m, t) or "", placeholder="https://company.com")
             u_li = st.text_input("LinkedIn company page", value=irwatch.linkedin(m, t) or "",
                                  placeholder="https://www.linkedin.com/company/name/")
             if st.form_submit_button("Save pages"):
@@ -99,4 +111,6 @@ def companies_tab(cos: dict) -> None:
                         n, err = irwatch.add(m, t, url, kind)
                         msgs.append(err or f"{'Investor page' if kind == 'ir' else 'Newsroom'}: {n} report links found.")
                 irwatch.set_linkedin(m, t, u_li.strip() or None)
+                if u_web.strip() and u_web.strip() != (website(m, t) or ""):
+                    irwatch.set_website(m, t, u_web.strip())
                 st.success(" ".join(msgs) or "Saved.")

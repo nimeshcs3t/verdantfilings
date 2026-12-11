@@ -122,6 +122,7 @@ def page() -> None:
         b3.link_button("Find website", "https://www.google.com/search?q=" + quote_plus(f'{comp["name_en"]} official website'),
                        width="stretch", icon=":material/travel_explore:")
 
+    results_card_panel(market, comp)
     _investor_page_watch(market, comp, site, open_=(market == "IL"))
     _report_changes(market, comp)
 
@@ -572,3 +573,83 @@ def _report_changes(market: str, comp: dict) -> None:
                 st.markdown(f"+ {esc(s_)}")
         st.caption("Figures are ignored when matching sentences, so updated numbers don't count as new wording. "
                    "Use the originals for anything you act on.")
+
+
+def _cls(good) -> str:
+    return "up" if good is True else "down" if good is False else ""
+
+
+def card_html(stored: dict, name: str, ticker: str) -> str:
+    c = stored["card"]
+    q, b, o, h, y = (c.get(k) or {} for k in ("quarter", "balance", "outlook", "history", "ytd"))
+    def qrow(r: dict) -> str:
+        chg = f' <span class="chg {_cls(r.get("good"))}">{esc(r.get("change"))}</span>' if r.get("change") else ""
+        return (f'<tr><td class="l{" ind" if r.get("indent") else ""}">{esc(r.get("label"))}</td>'
+                f'<td class="{_cls(r.get("good"))}">{esc(r.get("cur"))}{chg}</td><td class="dim">{esc(r.get("prior"))}</td></tr>')
+    qrows = "".join(qrow(r) for r in q.get("rows", []))
+    brows = "".join(f'<tr><td class="l">{esc(r.get("label"))}</td><td class="{_cls(r.get("good"))}"><b>{esc(r.get("value"))}</b></td></tr>'
+                    for r in b.get("rows", []))
+    bullets = "".join(f'<li><b>{esc(x.get("topic"))}:</b> {esc(x.get("text"))}</li>' for x in o.get("bullets", []))
+    cols = h.get("columns") or []
+    hrows = "".join("<tr>" + "".join(f'<td class="{"l" if i == 0 else ("up" if str(v).strip().startswith("+") else "down" if str(v).strip().startswith(("-", "−", "(")) else "")}">{esc(v)}</td>'
+                                     for i, v in enumerate(r)) + "</tr>" for r in h.get("rows", []))
+    yrows = "".join(f'<tr><td class="l">{esc(r.get("label"))}</td><td class="{_cls(r.get("good"))}">{esc(r.get("cur"))} '
+                    f'<span class="chg {_cls(r.get("good"))}">{esc(r.get("change") or "")}</span></td>'
+                    f'<td class="dim">{esc(r.get("compare") or "")}</td></tr>' for r in y.get("rows", []))
+    pills = (f'<span class="rc-pill a">{esc(ticker)} · {esc(name)}</span>'
+             f'<span class="rc-pill">{esc(c.get("period"))}{" · reported " + esc(c.get("reported")) if c.get("reported") else ""}</span>')
+    upd = stored.get("updated", "")[:10]
+    src = (f'<a href="{esc(stored["url"])}" target="_blank" rel="noopener noreferrer">source document</a>'
+           if stored.get("url") else "source document")
+    return f"""<div class="rc">
+<div class="rc-top">{pills}</div>
+<div class="rc-h">{esc(c.get("headline"))}</div>
+<div class="rc-sub">{esc(c.get("about"))}</div>
+<div class="rc-grid3">
+ <div class="rc-box"><div class="rc-t">{esc(q.get("title"))}</div>
+  <table><tr><th class="l"></th><th>{esc(q.get("cur_label"))}</th><th>{esc(q.get("prior_label"))}</th></tr>{qrows}</table>
+  {f'<div class="rc-n">{esc(c.get("quarter_note"))}</div>' if c.get("quarter_note") else ""}</div>
+ <div class="rc-box"><div class="rc-t">{esc(b.get("title"))}</div>
+  {f'<div class="rc-big {"up" if b.get("big_good") else "down" if b.get("big_good") is False else ""}">{esc(b.get("big"))}</div><div class="rc-n">{esc(b.get("big_sub"))}</div>' if b.get("big") else ""}
+  <table>{brows}</table>{f'<div class="rc-n">{esc(b.get("note"))}</div>' if b.get("note") else ""}</div>
+ <div class="rc-box"><div class="rc-t">{esc(o.get("title") or "Company outlook")}</div>
+  {f"<ul>{bullets}</ul>" if bullets else '<div class="rc-n">No outlook given in the document.</div>'}
+  {f'<div class="rc-n">{esc(o.get("note"))}</div>' if o.get("note") else ""}</div>
+</div>
+<div class="rc-grid2">
+ {f'<div class="rc-box"><div class="rc-t">{esc(h.get("title"))}</div><table><tr>' + "".join(f'<th class="{"l" if i == 0 else ""}">{esc(cn)}</th>' for i, cn in enumerate(cols)) + f'</tr>{hrows}</table>' + (f'<div class="rc-n">{esc(h.get("note"))}</div>' if h.get("note") else "") + '</div>' if hrows else ""}
+ {f'<div class="rc-box"><div class="rc-t">{esc(y.get("title"))}</div><table>{yrows}</table>' + (f'<div class="rc-warn"><b>One-off in these figures:</b> {esc(c.get("one_offs"))}</div>' if c.get("one_offs") else "") + '</div>' if yrows or c.get("one_offs") else ""}
+</div>
+<div class="rc-foot">{esc(c.get("source"))} · Company figures from the {src}, read by AI: check the original before acting. Card updated {upd}.</div>
+</div>"""
+
+
+def results_card_panel(market: str, comp: dict) -> None:
+    from services import results_card as rc
+    ticker, name = comp["ticker"], comp.get("name_en") or comp["ticker"]
+    stored = rc.get(market, ticker)
+    latest = rc.latest_results(market, ticker)
+    label = "Results card" + (f" · {stored['card'].get('period')}" if stored and stored.get("card") else "")
+    with st.expander(label, expanded=True, icon=":material/summarize:"):
+        if not latest and not stored:
+            st.caption("No results or periodic report from this company is stored yet. The card appears after its "
+                       "next results.")
+            return
+        if stored and stored.get("card"):
+            html_block(card_html(stored, name, ticker))
+        need = rc.stale(market, ticker)
+        c1, c2 = st.columns([1, 3], vertical_alignment="center")
+        build = c1.button("Build card" if not stored else ("Update card" if need else "Rebuild card"),
+                          key=f"rc-build-{ticker}", type="primary" if need else "secondary", icon=":material/autorenew:")
+        if need and stored:
+            c2.caption("Newer results are out, or the card is over a month old: it updates by itself within a few "
+                       "hours, or click to update now.")
+        elif not stored:
+            c2.caption("Reads the latest results document and lays out the key figures. Takes about 20 seconds.")
+        if build:
+            with st.spinner("Reading the results document"):
+                _, err = rc.build(market, ticker, name)
+            if err:
+                st.warning(err)
+            else:
+                st.rerun()

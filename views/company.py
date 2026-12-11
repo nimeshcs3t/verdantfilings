@@ -123,6 +123,7 @@ def page() -> None:
                        width="stretch", icon=":material/travel_explore:")
 
     _investor_page_watch(market, comp, site, open_=(market == "IL"))
+    _report_changes(market, comp)
 
     if market == "OT":                       # foreign shares traded OTC: their filings are in the home market
         from services.home_listing import find as home_listing
@@ -514,3 +515,60 @@ def _investor_page_watch(market: str, comp: dict, site: str | None, open_: bool 
             else:
                 st.success(f"Watching. {n} report links are there now; only new ones will be added from here on.")
                 st.rerun()
+
+
+def _report_changes(market: str, comp: dict) -> None:
+    """Compare a results or periodic report with the previous one and show what changed."""
+    from services import compare
+    ticker = comp["ticker"]
+    with st.expander("What changed in the latest report", icon=":material/difference:"):
+        rows = compare.reports(market, ticker)
+        if len(rows) < 2:
+            st.caption("The app needs two results or periodic reports from this company to compare. They'll appear "
+                       "as the company files them.")
+            return
+        labels = {f'{r["filed_date"]:%d %b %Y} · {(r["title_en"] or r["title_local"] or "")[:80]}': r for r in rows[:-1]}
+        pick = labels[st.selectbox("Report", list(labels), key=f"cmp-pick-{ticker}")]
+        prev = compare.previous(rows, pick["uid"])
+        if not prev:
+            st.caption("No earlier report to compare with.")
+            return
+        st.caption(f'Compared with {prev["filed_date"]:%d %b %Y} · {(prev["title_en"] or prev["title_local"] or "")[:90]}')
+        key = f"cmp-res-{pick['uid']}-{prev['uid']}"
+        if key not in st.session_state and st.button("Compare", key=f"cmp-go-{ticker}", type="primary",
+                                                     icon=":material/compare_arrows:"):
+            src = get_source(market)
+            with st.spinner("Reading both reports"):
+                st.session_state[key] = compare.compare(pick["uid"], prev["uid"], src.source_lang if src else "en")
+        res = st.session_state.get(key)
+        if not res:
+            return
+        if res.get("error"):
+            st.warning(res["error"])
+            return
+        eng = res.get("english") or {}
+        tr = lambda s: eng.get(s) or s
+        c = st.columns(4)
+        c[0].metric("New sentences", len(res["added"]))
+        c[1].metric("Removed sentences", len(res["removed"]))
+        c[2].metric("Auditor", res["auditor_new"] or "not found",
+                    delta=(f"was {res['auditor_old']}" if res["auditor_changed"] else None), delta_color="inverse")
+        c[3].metric("Length", f'{res["size_new"] / max(res["size_old"], 1) * 100 - 100:+.0f}%')
+        if res["auditor_changed"]:
+            st.error(f"Auditor changed: {res['auditor_old']} to {res['auditor_new']}. Check the reason in the report.")
+        if res.get("ai"):
+            html_block('<div class="section">Summary</div>')
+            st.markdown(res["ai"])
+        if res["flags"]:
+            html_block('<div class="section">Topics with changed wording</div>')
+            for topic, f in res["flags"].items():
+                with st.expander(f'{topic}: {len(f["added"])} new, {len(f["removed"])} removed'):
+                    for s_ in f["added"][:8]:
+                        st.markdown(f"**+** {esc(tr(s_))}")
+                    for s_ in f["removed"][:5]:
+                        st.markdown(f"<span style='color:var(--muted)'>− {esc(tr(s_))}</span>", unsafe_allow_html=True)
+        with st.expander("All new sentences"):
+            for s_ in res["added"][:200]:
+                st.markdown(f"+ {esc(s_)}")
+        st.caption("Figures are ignored when matching sentences, so updated numbers don't count as new wording. "
+                   "Use the originals for anything you act on.")

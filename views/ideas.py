@@ -21,6 +21,12 @@ def _metrics(market: str, ticker: str) -> dict:
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False)
+def _since(market: str, ticker: str, day) -> tuple:
+    return svc.since_added(market, ticker, day)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
 def _next_reports(pairs: tuple[tuple[str, str], ...]) -> dict:
     return svc.next_reports(list(pairs))
 
@@ -50,12 +56,16 @@ def _table(user: dict, rows: list[dict]) -> pd.DataFrame:
         if decision and r.get("decision_price") and m.get("price"):
             since = (m["price"] / r["decision_price"] - 1) * 100
         nxt = nexts.get(key)
+        added = r.get("added_at")
+        added_day = (added.date() if hasattr(added, "date") else added) if added else None
+        then, change = _since(*key, added_day)
         first = (r["sources"] or [{}])[0]
         pct = (lambda v: round(v * 100, 1) if v is not None else None)
         data.append({
             "#": i, "Ticker": r["ticker"], "Company": r.get("name") or r["ticker"],
             "Type": svc.TYPES.get(r.get("lynch_type") or "", ""),
             "Sector": ((sectors.get(key) or {}).get("sector") or {}).get("name", ""),
+            "Added": added_day, "Price then": then, "Since added": pct(change),
             "Price": m.get("price"), "1D": pct(m.get("d1")), "1M": pct(m.get("m1")), "12M": pct(m.get("m12")),
             "From high": pct(m.get("from_high")), "Mkt cap": m.get("market_cap"), "Shares": m.get("shares"),
             "P/E": round(m["pe"], 1) if m.get("pe") else None, "EBIT %": pct(m.get("ebit_margin")),
@@ -71,7 +81,7 @@ def _table(user: dict, rows: list[dict]) -> pd.DataFrame:
     if bar:
         bar.empty()
     df = pd.DataFrame(data)
-    for col in ("Price", "1D", "1M", "12M", "From high", "Mkt cap", "Shares", "P/E", "EBIT %", "Rev y/y", "Insiders 12m", "Notes"):
+    for col in ("Price then", "Since added", "Price", "1D", "1M", "12M", "From high", "Mkt cap", "Shares", "P/E", "EBIT %", "Rev y/y", "Insiders 12m", "Notes"):
         df[col] = pd.to_numeric(df[col], errors="coerce")          # empty values show as blanks, not "None"
     return df
 
@@ -91,7 +101,7 @@ def _style(df: pd.DataFrame):
         return "font-weight: 600" if v else ""
     shown = df.drop(columns=["_id"])
     return (shown.style
-            .map(sign, subset=["1D", "1M", "12M", "From high", "Insiders 12m"]).map(call, subset=["Decision"]))
+            .map(sign, subset=["Since added", "1D", "1M", "12M", "From high", "Insiders 12m"]).map(call, subset=["Decision"]))
 
 
 def ideas_tab(user: dict) -> None:
@@ -122,12 +132,15 @@ def ideas_tab(user: dict) -> None:
     event = st.dataframe(
         _style(df), hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="idea-table",
         height=min(35 * (len(df) + 1) + 3, 720),
-        column_order=["#", "Ticker", "Company", "Type", "Sector", "Price", "1D", "1M", "12M", "From high", "Mkt cap",
+        column_order=["#", "Ticker", "Company", "Added", "Price then", "Since added", "Type", "Sector", "Price", "1D", "1M", "12M", "From high", "Mkt cap",
                       "Shares", "P/E", "EBIT %", "Rev y/y", "Next report", "Insiders 12m", "Notes", "Source", "Link", "Decision"],
         column_config={
             "#": st.column_config.NumberColumn(width=40), "Ticker": st.column_config.TextColumn(width="small"),
             "Company": st.column_config.TextColumn(width="medium"), "Type": st.column_config.TextColumn(width="small"),
             "Price": st.column_config.NumberColumn(format="%.2f"),
+            "Added": st.column_config.DateColumn(format="DD MMM YYYY", help="When you added the idea"),
+            "Price then": st.column_config.NumberColumn(format="%.2f", help="Closing price on the day you added it"),
+            "Since added": st.column_config.NumberColumn(format=pct, help="Price change since you added the idea"),
             "1D": st.column_config.NumberColumn(format=pct), "1M": st.column_config.NumberColumn(format=pct),
             "12M": st.column_config.NumberColumn(format=pct), "From high": st.column_config.NumberColumn(format=pct),
             "Mkt cap": st.column_config.NumberColumn(format="compact", help="In the company's trading currency"),

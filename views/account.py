@@ -151,17 +151,20 @@ def delivery_settings(user: dict) -> None:
     st.subheader("Briefings and reports", divider=False)
     with st.form("brief-settings", border=False):
         c1, c2 = st.columns([1.4, 1])
-        morning = c1.checkbox("Morning brief: overnight filings, your portfolio and today's dates", value=bool(prefs.get("morning_brief")))
+        morning = c1.checkbox("Morning brief: overnight filings ranked by importance, insider trades, IR emails, big "
+                              "moves, your portfolio and the week's dates", value=bool(prefs.get("morning_brief")))
         hour = c2.selectbox("Morning brief time", list(range(4, 12)), index=list(range(4, 12)).index(int(prefs.get("morning_hour") or 7)),
                             format_func=lambda h: f"{h:02d}:00", help="In the timezone set under Alerts.")
         weekly = st.checkbox("Weekly AI briefing on Mondays (uses your digest time)", value=bool(prefs.get("weekly_ai", True)))
+        earn = st.checkbox("Results reminder the day before a company reports, with what analysts expect",
+                           value=prefs.get("earnings_reminders") is not False)
         c3, c4 = st.columns([1.4, 1])
         monthly = c3.checkbox("Monthly PDF portfolio report on the 1st", value=bool(prefs.get("monthly_pdf", True)))
         theme = c4.selectbox("Report style", ["light", "dark"], index=1 if prefs.get("report_theme") == "dark" else 0,
                              format_func=str.title)
         if st.form_submit_button("Save briefings"):
             settings_svc.save(user["id"], morning_brief=morning, morning_hour=hour, weekly_ai=weekly, monthly_pdf=monthly,
-                              report_theme=theme)
+                              report_theme=theme, earnings_reminders=earn)
             if weekly:
                 personal.save_prefs(user["id"], weekly=True)
             st.success("Saved.")

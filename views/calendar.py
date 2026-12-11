@@ -16,6 +16,11 @@ def page() -> None:
         st.session_state["cal-month"] = (today.year, today.month)
     year, month = st.session_state["cal-month"]
     page_header("Calendar", "Results releases, meetings and dividend dates announced in your companies' filings.")
+    view = st.segmented_control("View", ["Earnings ahead", "Month"], default="Earnings ahead", key="cal-view",
+                                label_visibility="collapsed") or "Earnings ahead"
+    if view == "Earnings ahead":
+        earnings_view(user)
+        return
 
     c1, c2, c3, c4 = st.columns([0.6, 1.6, 0.6, 0.9], vertical_alignment="center")
     if c1.button("◀", key="cal-prev", help="Previous month", width="stretch"):
@@ -75,3 +80,54 @@ def page() -> None:
     html_block("".join(
         f'<div class="ev-row"><b>{e["event_date"]:%a %d %b}</b>{logo_html(e["company_name"], e["ticker"], market=e["market"])}'
         f'{esc(e["company_name"])} <span>{"estimate" if e.get("estimate") else "announced"}</span></div>' for e in soon[:40]))
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def _earnings(pairs: tuple, days: int) -> list[dict]:
+    from services import consensus
+    return consensus.calendar(list(pairs), days)
+
+
+def earnings_view(user: dict) -> None:
+    """Upcoming results for every company you follow, with what analysts expect where it's available."""
+    import pandas as pd
+    from .filings import _pairs
+    names = _pairs(user["id"], ["watchlist", "portfolio", "ideas"])
+    c1, c2 = st.columns([1, 3])
+    days = c1.selectbox("Next", [14, 30, 60, 90], index=2, format_func=lambda d: f"{d} days", key="earn-days")
+    with st.spinner("Collecting results dates and estimates"):
+        rows = _earnings(tuple(sorted(names)), days)
+    if not rows:
+        st.caption("No results dates in this window yet. Dates come from your companies' filings (announced), their "
+                   "usual reporting rhythm (estimated) and Yahoo Finance.")
+        return
+    today = date.today()
+
+    def fmt_rev(v):
+        return None if v is None else v
+    data = [{"Date": r["date"], "In": (r["date"] - today).days, "Company": names.get((r["market"], r["ticker"])) or r["company"],
+             "Ticker": r["ticker"], "Date is": r["source"],
+             "EPS est.": r["eps_avg"], "EPS range": (f'{r["eps_low"]:.2f} to {r["eps_high"]:.2f}'
+                                                     if r["eps_low"] is not None and r["eps_high"] is not None else ""),
+             "Revenue est.": fmt_rev(r["rev_avg"]), "Analysts": r["analysts"], "Ccy": r["currency"] or "",
+             "Last EPS": r["last_eps"], "Last surprise": (r["surprise"] * 100) if r["surprise"] is not None else None}
+            for r in rows]
+    df = pd.DataFrame(data)
+    for col in ("EPS est.", "Revenue est.", "Analysts", "Last EPS", "Last surprise"):
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    tomorrow = [d for d in data if d["In"] == 1]
+    if tomorrow:
+        st.warning("Reporting tomorrow: " + ", ".join(f'{d["Company"]} ({d["Ticker"]})' for d in tomorrow))
+    st.dataframe(df, hide_index=True, width="stretch", column_config={
+        "Date": st.column_config.DateColumn(format="ddd DD MMM"),
+        "In": st.column_config.NumberColumn("In (days)", format="%d"),
+        "Date is": st.column_config.TextColumn(help="Announced in a filing, estimated from the company's reporting "
+                                                    "rhythm, or Yahoo Finance's date"),
+        "EPS est.": st.column_config.NumberColumn(format="%.2f", help="Analysts' average earnings-per-share estimate"),
+        "Revenue est.": st.column_config.NumberColumn(format="compact", help="Analysts' average revenue estimate"),
+        "Analysts": st.column_config.NumberColumn(format="%d"),
+        "Last EPS": st.column_config.NumberColumn(format="%.2f", help="Last quarter's reported EPS"),
+        "Last surprise": st.column_config.NumberColumn(format="%+.1f%%", help="Last quarter: reported EPS against the "
+                                                                              "estimate")})
+    st.caption("Estimates are Yahoo Finance's consensus and are free only where analysts cover the company; many small "
+               "caps have none. You get a reminder the day before each date by Telegram or email (Account settings).")

@@ -22,6 +22,7 @@ def page() -> None:
     health_panel()
     sources_panel()
     links_panel(me)
+    all_markets_check_panel()
     company_check_panel()
 
     with get_engine().connect() as conn:
@@ -199,6 +200,72 @@ def links_panel(me: dict) -> None:
             if not link.get("built_in") and c2.button("Remove", key=f"unlink-{link['symbol']}", type="tertiary"):
                 home_listing.remove_link(link["symbol"])
                 st.rerun()
+
+
+def all_markets_check_panel() -> None:
+    """Full run: ask every market's source, for every followed company, what it shows for the last 30 days, and
+    compare with what the app has stored. Shows which countries are fetching and which aren't."""
+    from services.pipeline import check_company, markets_off, sync_company, tracked_pairs
+    with st.expander("Test every market now (full run)", icon=":material/fact_check:"):
+        pairs = sorted(tracked_pairs())
+        st.caption(f"Checks all {len(pairs)} followed companies against their exchange, last 30 days. Takes about "
+                   "2 seconds per company. Markets switched off are tested too, so you can see if they've recovered.")
+        if st.button("Run the full test", key="full-run", type="primary", icon=":material/play_arrow:"):
+            bar = st.progress(0.0, text="Starting")
+            results = []
+            for n, (m, t) in enumerate(pairs):
+                bar.progress((n + 1) / max(len(pairs), 1), text=f"{m} · {t}")
+                try:
+                    r = check_company(m, t, 30)
+                except Exception as exc:
+                    r = {"company": None, "stored": [], "source": [], "error": f"{exc.__class__.__name__}: {exc}"}
+                stored = {x["uid"] for x in r["stored"]}
+                missing = [x for x in r["source"] if x["uid"] not in stored]
+                results.append({"market": m, "ticker": t, "name": (r["company"] or {}).get("name_en", t),
+                                "source": len(r["source"]), "stored": len(r["stored"]), "missing": len(missing),
+                                "error": r["error"] or ""})
+            bar.empty()
+            st.session_state["full-run-results"] = results
+    results = st.session_state.get("full-run-results")
+    if not results:
+        return
+    html_block('<div class="section">Full run: which markets are fetching</div>')
+    off = markets_off()
+    by = {}
+    for r in results:
+        by.setdefault(r["market"], []).append(r)
+    summary = []
+    for m, rs in sorted(by.items()):
+        failing = [r for r in rs if r["error"]]
+        missing = sum(r["missing"] for r in rs)
+        verdict = ("Switched off · " if m in off else "") + (
+            "Not fetching" if len(failing) == len(rs) else "Partly failing" if failing else
+            "Fetching, filings missing" if missing else "Fetching")
+        summary.append({"Market": m, "Verdict": verdict, "Companies": len(rs), "Failing": len(failing),
+                        "On exchange (30d)": sum(r["source"] for r in rs),
+                        "In app (30d)": sum(r["stored"] for r in rs), "Missing": missing,
+                        "First error": failing[0]["error"][:160] if failing else ""})
+    df = pd.DataFrame(summary)
+
+    def colour(v):
+        return ("color: #33D17A" if v == "Fetching" else "color: #FF5A4E" if "Not fetching" in v
+                else "color: #FFD24D")
+    st.dataframe(df.style.map(colour, subset=["Verdict"]), hide_index=True, width="stretch")
+    with st.expander("Every company"):
+        st.dataframe(pd.DataFrame(results).rename(columns={
+            "market": "Market", "ticker": "Ticker", "name": "Company", "source": "On exchange", "stored": "In app",
+            "missing": "Missing", "error": "Error"}), hide_index=True, width="stretch")
+    todo = [r for r in results if r["missing"] and not r["error"]]
+    if todo and st.button(f"Save the missing filings for {len(todo)} companies now", key="full-run-fix"):
+        saved = 0
+        with st.spinner("Saving"):
+            for r in todo:
+                try:
+                    saved += sync_company(r["market"], r["ticker"], force=True, from_admin=True, days=30)
+                except Exception:
+                    pass
+        st.success(f"Saved {saved} filings.")
+        st.session_state.pop("full-run-results", None)
 
 
 def company_check_panel() -> None:

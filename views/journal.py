@@ -7,7 +7,22 @@ from services import journal, portfolio, watch
 from services.pipeline import get_company
 
 KIND_CHIP = {"thesis": "earnings", "buy": "buyback", "sell": "mna", "update": "periodic", "review": "meeting", "lesson": "ownership",
-             "filing": "contract", "notes": "dividend"}
+             "filing": "contract", "notes": "dividend", "results": "earnings", "order": "contract", "guidance": "periodic",
+             "management": "meeting", "capital": "dividend"}
+KIND_DOT = {"results": "#33D17A", "order": "#59C3E8", "guidance": "#FFD24D", "management": "#C792EA", "capital": "#4DD0E1",
+            "thesis": "#FFAE1A", "buy": "#33D17A", "sell": "#FF5A4E", "update": "#7C878C", "review": "#FF8A65",
+            "lesson": "#C792EA", "filing": "#59C3E8", "notes": "#4DD0E1"}
+
+
+def _day_label(d: date) -> str:
+    today = date.today()
+    if d == today:
+        return "Today"
+    if d == today - timedelta(days=1):
+        return "Yesterday"
+    if (today - d).days < 7:
+        return f"{d:%A}"
+    return f"{d:%a %d %b %Y}"
 
 
 def _companies(uid: int) -> dict[str, tuple[str | None, str | None]]:
@@ -124,9 +139,40 @@ def page() -> None:
     shown = [r for r in rows if (names[pick] is None or (r["market"], r["ticker"]) == names[pick])
              and (not kinds or r["kind"] in kinds)
              and (not text.strip() or text.lower() in f"{r['title']} {r['body']} {r['tags']}".lower())]
-    html_block(f'<div class="section">Timeline ({len(shown)})</div>')
+    html_block(f'<div class="section">Timeline ({len(shown)}) · latest first</div>')
     if not shown:
         html_block('<div class="empty">No entries yet. Start with your thesis for a company you hold: why you own it, '
                    'what would make you sell, and when to review it.</div>')
-    for e in shown[:200]:
-        entry_card(e, key="tl")
+        return
+    trend(shown)
+    n = st.session_state.get("j-show", 40)
+    with st.container(height=720, key="j-timeline"):
+        last_day = None
+        for e in shown[:n]:
+            if e["entry_date"] != last_day:
+                last_day = e["entry_date"]
+                html_block(f'<div class="tl-day">{esc(_day_label(last_day))}</div>')
+            with st.container(key=f"tl-item-{e['id']}"):
+                html_block(f'<i class="tl-dot" style="background:{KIND_DOT.get(e["kind"], "#7C878C")}"></i>')
+                entry_card(e, key="tl")
+        if len(shown) > n and st.button(f"Show {min(40, len(shown) - n)} more", key="j-more"):
+            st.session_state["j-show"] = n + 40
+            st.rerun()
+
+
+def trend(rows: list[dict]) -> None:
+    """One line per company: its story so far, newest step first (e.g. Order win ← Results takeaway ← Thesis)."""
+    by: dict = {}
+    for e in rows:
+        if e["ticker"]:
+            by.setdefault((e["market"], e["ticker"]), []).append(e)
+    if not by:
+        return
+    lines = []
+    for (m, t), es in sorted(by.items(), key=lambda kv: kv[1][0]["entry_date"], reverse=True)[:12]:
+        steps = " ← ".join(f'<span style="color:{KIND_DOT.get(e["kind"], "#7C878C")}">'
+                           f'{esc(journal.KINDS.get(e["kind"], e["kind"]))}</span> <span class="dim">{e["entry_date"]:%d %b}</span>'
+                           for e in es[:6])
+        lines.append(f'<div class="tl-trend"><b>{esc(t)}</b> {steps}{" ← …" if len(es) > 6 else ""}</div>')
+    with st.expander("Story by company (newest step first)", icon=":material/timeline:", expanded=True):
+        html_block("".join(lines))

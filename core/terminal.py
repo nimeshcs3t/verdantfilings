@@ -67,15 +67,15 @@ _CSS = """
 .keys { display:flex; flex-wrap:nowrap; overflow-x:auto; border-top:1px solid #22282B; border-bottom:1px solid #22282B;
         scrollbar-width:none; }
 .keys::-webkit-scrollbar { display:none; }
-.keys button { all:unset; cursor:pointer; padding:4px 10px; font-size:12.5px; color:#7C878C; border-right:1px solid #22282B;
+.keys a { all:unset; cursor:pointer; padding:4px 10px; font-size:12.5px; color:#7C878C; border-right:1px solid #22282B;
                white-space:nowrap; font:inherit; }
-.keys button b { color:#FFAE1A; margin-right:6px; font-weight:500; }
-.keys button:hover { color:#D9DEE0; background:#0B0F11; }
-.keys button:focus-visible { outline:1px solid #FFAE1A; outline-offset:-1px; }
-.keys button.on { background:#FFAE1A; color:#000; } .keys button.on b { color:#000; }
+.keys a b { color:#FFAE1A; margin-right:6px; font-weight:500; }
+.keys a:hover { color:#D9DEE0; background:#0B0F11; }
+.keys a:focus-visible { outline:1px solid #FFAE1A; outline-offset:-1px; }
+.keys a.on { background:#FFAE1A; color:#000; } .keys a.on b { color:#000; }
 @media (max-width:1100px) { .clocks span:nth-child(n+4) { display:none; } }
 @media (max-width:900px) { .clocks { display:none; } }
-@media (max-width:640px) { .brand { display:none; } .keys button { padding:6px 10px; } }
+@media (max-width:640px) { .brand { display:none; } .keys a { padding:6px 10px; } }
 """
 
 _JS = """
@@ -97,13 +97,17 @@ export default function(component) {
   const keys = root.querySelector('.keys');
   keys.innerHTML = '';
   for (const p of data.pages) {
-    const b = document.createElement('button');
-    b.type = 'button';
+    const b = document.createElement('a');           // a real link: right-click or Ctrl/Cmd-click opens a new tab
+    b.href = p.href;
     if (p.id === data.active) b.className = 'on';
     if (p.fkey) { const k = document.createElement('b'); k.textContent = p.fkey; b.appendChild(k); }
     b.appendChild(document.createTextNode(p.label));
     b.title = p.fkey ? p.label + ' (' + p.fkey + ')' : p.label;
-    b.onclick = () => setTriggerValue('go', p.id);
+    b.onclick = (e) => {
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;   // let the browser open a tab
+      e.preventDefault();
+      setTriggerValue('go', p.id);
+    };
     keys.appendChild(b);
   }
 
@@ -167,7 +171,8 @@ def _component():
 def bar(pages: dict, current) -> None:
     """Draw the top bar and act on what was typed or pressed."""
     active = next((pid for pid, p in pages.items() if p is current or getattr(p, "url_path", None) == getattr(current, "url_path", "")), "")
-    tabs = [{"id": pid, "label": label, "fkey": fkey} for pid, label, fkey in TABS if pid in pages]
+    tabs = [{"id": pid, "label": label, "fkey": fkey, "href": "/" + (getattr(pages[pid], "url_path", "") or "")}
+            for pid, label, fkey in TABS if pid in pages]
     clocks = [{"label": l, "tz": tz, "hours": [list(h) if h else None for h in hours]} for l, tz, hours in CLOCKS]
     from .config import app_name
     with st.container(key="vt-bar"):
@@ -270,7 +275,9 @@ export default function(component) {
   box.innerHTML = data;
   box.onclick = (e) => {
     const a = e.target.closest('[data-open]');
-    if (a) { e.preventDefault(); setTriggerValue('open', a.getAttribute('data-open')); }
+    if (!a || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;   // new-tab clicks: browser
+    e.preventDefault();
+    setTriggerValue('open', a.getAttribute('data-open'));
   };
 }
 """
@@ -291,4 +298,6 @@ def panel(markup: str, key: str) -> None:
 
 def open_link(market: str, ticker: str, text: str) -> str:
     from .ui import esc
-    return f'<a class="op" href="#" data-open="{esc(market)}|{esc(ticker)}">{esc(text)}</a>'
+    from urllib.parse import quote
+    return (f'<a class="op" href="/company?m={quote(market)}&t={quote(ticker)}" data-open="{esc(market)}|{esc(ticker)}">'
+            f'{esc(text)}</a>')

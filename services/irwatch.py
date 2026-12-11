@@ -315,8 +315,12 @@ def auto_all(market: str, ticker: str) -> dict:
     with get_engine().connect() as conn:
         name = conn.execute(select(companies.c.name_en).where(companies.c.market == market,
                                                               companies.c.ticker == ticker)).scalar()
+    site = website(market, ticker)
+    if not site and name:
+        site = wikidata_site(name)
+        if site:
+            set_website(market, ticker, site)
     found["ir"] = auto_watch(market, ticker)
-    site = website(market, ticker) or (wikidata_site(name) if name else None)
     if site and not get(market, ticker, "news"):
         page = find_newsroom(site, not_this=found["ir"])
         if page:
@@ -348,3 +352,14 @@ def auto_watch(market: str, ticker: str) -> str | None:
         return None
     n, err = add(market, ticker, page)
     return page if n and not err else None
+
+
+
+def set_website(market: str, ticker: str, url: str) -> None:
+    """Save a company's website (used to find its investor page and newsroom, and to match IR emails)."""
+    from sqlalchemy import delete
+    from core.db import company_sites
+    url = url if re.match(r"^https?://", url, re.I) else "https://" + url
+    with get_engine().begin() as conn:
+        conn.execute(delete(company_sites).where(company_sites.c.market == market, company_sites.c.ticker == ticker))
+        conn.execute(insert(company_sites).values(market=market, ticker=ticker, url=url, checked_at=utcnow()))

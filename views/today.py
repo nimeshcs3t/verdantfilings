@@ -155,24 +155,26 @@ def page() -> None:
         if chosen:
             company_headlines(user, *chosen)
             return
-        feed = st.segmented_control("Headlines", ["All", "My companies", "Defence", "Israel"], default="All",
-                                    key="today-news-kind", label_visibility="collapsed") or "All"
-        items = []
-        if feed in ("All", "My companies"):
-            for w in all_wl[:10]:
-                for i in cached_english_news(w["name_en"], w["ticker"], 6, w["market"])[:3]:
-                    items.append({**i, "source": f'{w["ticker"]} · {i.get("source") or ""}'})
-        if feed in ("All", "Defence"):
-            with st.spinner("Loading defence news"):
-                for i in cached_defence_news("All")[:25]:
-                    items.append({**i, "source": f'Defence {i.get("region") or ""} · {i.get("source") or ""}'.replace("  ", " ")})
-        if feed in ("All", "Israel"):
-            tv = cached_tv10()
-            for i in tv[:8 if feed == "All" else 25]:
-                items.append({**i, "source": "TASE · TV10"})
-        render_news(_dedupe(items)[:15])
-        st.caption("Your companies' news, defence industry news (US, Europe, Israel, Korea) and Tel Aviv stocks from "
-                   "TV10. Pick a company above for everything about it.")
+        from . import newsfeed
+        views = {"All": ["Company news", "Investor pages", "IR emails", "Defence", "Tel Aviv (TV10)"],
+                 "My companies": ["Company news"], "IR": ["Investor pages", "IR emails"], "Defence": ["Defence"],
+                 "Israel": ["Tel Aviv (TV10)"]}
+        feed = st.segmented_control("Headlines", list(views), default="All", key="today-news-kind",
+                                    label_visibility="collapsed") or "All"
+        with st.spinner("Loading headlines"):
+            items = newsfeed.collect(user, views[feed], pairs, per_company=4)
+        items = newsfeed.dedupe(items)
+        if feed == "All":                      # keep the mix: no single source takes the whole list
+            caps = {"Company news": 8, "Investor pages": 4, "IR emails": 4, "Defence": 5, "Tel Aviv (TV10)": 4}
+            used, mixed = {}, []
+            for i in items:
+                if used.get(i["kind"], 0) < caps.get(i["kind"], 4):
+                    used[i["kind"]] = used.get(i["kind"], 0) + 1
+                    mixed.append(i)
+            items = mixed
+        html_block(newsfeed.render(items, 18))
+        st.caption("IR = new links on your companies' investor pages and emails from the IR inbox. Pick a company above "
+                   "for everything about it, or open the News page for filters.")
 
 
 def _dedupe(items: list[dict]) -> list[dict]:
@@ -242,6 +244,9 @@ def company_headlines(user: dict, market: str, ticker: str, name: str) -> None:
                               "source": f'Substack · {p.get("source") or ""}'.strip(" ·")})
         except Exception:
             pass
+    from . import newsfeed
+    for i in newsfeed.ir_items(((market, ticker),)):
+        items.append({**i, "source": f'{i["kind"]} · {i.get("source") or ""}'})
     merged = _dedupe(items)
     st.caption(f"{len(merged)} articles about {name_en}, newest first.")
     render_news(merged[:60])

@@ -173,7 +173,8 @@ def health_panel() -> None:
 
 
 STATE = {"ok": ("●", "var(--up)", "Working"), "warning": ("●", "var(--amber)", "Recent error"),
-         "problem": ("●", "var(--down)", "Not updating"), "paused": ("●", "var(--amber)", "Paused"), "idle": ("○", "var(--muted)", "No companies")}
+         "problem": ("●", "var(--down)", "Not updating"), "paused": ("●", "var(--amber)", "Paused"), "idle": ("○", "var(--muted)", "No companies"),
+         "off": ("○", "var(--muted)", "Switched off")}
 
 
 def links_panel(me: dict) -> None:
@@ -262,8 +263,25 @@ def sources_panel() -> None:
                f'<th class="num opt">Listed</th><th class="opt">Note</th></tr>{"".join(lines)}</table></div>')
     problems = [r for r in rows if r["state"] in ("problem", "paused")]
     if problems:
-        st.warning("Needs a look: " + ", ".join(r["country"] for r in problems) + ". Paused sources resume by themselves; "
-                   "a market 'not updating' for a day may mean its website changed.")
+        reasons = "\n".join(f"- **{r['country']}** ({r['source']}): "
+                             + (f"paused until {r['paused']:%d %b %H:%M} UTC" if r["paused"] else "not updated "
+                                + (relative_time(r["last_ok"]) if r["last_ok"] else "yet"))
+                             + (f". Last error: `{r['error'][:150]}`" if r.get("error") else "") for r in problems)
+        st.warning("Needs a look:\n" + reasons + "\n\nPaused sources resume by themselves. A market that keeps failing "
+                   "usually means its website changed or blocks the app: send this box to get it fixed, or switch the "
+                   "market off below until then.")
+    from services.pipeline import markets_off, set_market_off
+    with st.expander("Switch markets off", icon=":material/power_settings_new:"):
+        st.caption("A market that's switched off isn't fetched and isn't flagged here. Its companies stay on your lists, "
+                   "with news, prices and investor page watch still working. Use it for Tel Aviv while MAYA blocks "
+                   "the app.")
+        off = markets_off()
+        cols = st.columns(4)
+        for n, r in enumerate(rows):
+            val = cols[n % 4].toggle(f"{r['country']} off", value=r["market"] in off, key=f"mkt-off-{r['market']}")
+            if val != (r["market"] in off):
+                set_market_off(r["market"], val)
+                st.rerun()
     ipo_rows = status.ipo_sources()
     with st.expander("IPO sources (job runs twice a day)"):
         html_block('<div class="tbl-wrap"><table class="tbl"><tr><th>Source</th><th>Covers</th><th>State</th>'

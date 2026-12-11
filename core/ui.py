@@ -567,6 +567,13 @@ div[class*="st-key-flag-"] button p { font-size:.7rem !important; }
 .mon th.l, .mon td.l { text-align:left; } .mon tr:hover td { background:#0B0F11; }
 .mon td.tk { color:var(--pine); } .mon td.dim { color:var(--muted); }
 .mon-wrap { overflow-x:auto; }
+/* news stream */
+.nf { padding:7px 0; border-bottom:1px solid #111517; }
+.nf-top { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:2px; }
+.nf-kind { font-size:.62rem; border:1px solid; padding:0 4px; text-transform:uppercase; letter-spacing:.03em; line-height:14px; }
+.nf-co { color:var(--pine); font-size:.74rem; }
+.nf-meta { color:var(--muted); font-size:.72rem; }
+.nf a { color:var(--ink); font-size:.86rem; text-decoration:none; line-height:1.4; } .nf a:hover { color:var(--pine); }
 /* company links in Today's headlines */
 .co-links { display:flex; flex-wrap:wrap; gap:6px; margin:4px 0 8px; }
 .co-links a { font-size:.74rem; color:var(--cyan) !important; text-decoration:none; border:1px solid var(--rule-strong);

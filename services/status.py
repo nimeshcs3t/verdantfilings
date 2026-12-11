@@ -47,6 +47,8 @@ def markets() -> list[dict]:
             m = re.search(r"\b(?:for|failed for|list failed for)\s+([A-Z]{2})\b[:\s]", line)
             if m and m[1] not in errors:
                 errors[m[1]] = line[:160]
+    from services.pipeline import markets_off
+    off = markets_off()
     out = []
     for src in configured_sources():
         m = src.market
@@ -56,6 +58,8 @@ def markets() -> list[dict]:
         state = "paused" if paused else "problem" if (stale or (m in errors and not last_ok)) else "warning" if m in errors else "ok"
         if not followed.get(m):
             state = "idle"
+        if m in off:
+            state = "off"
         out.append({"market": m, "country": src.country, "source": src.regulator, "state": state, "last_ok": last_ok,
                     "followed": followed.get(m, 0), "listed": listed.get(m, 0), "newest": as_utc(newest[m]) if newest.get(m) else None,
                     "week": week.get(m, 0), "paused": paused, "error": errors.get(m)})

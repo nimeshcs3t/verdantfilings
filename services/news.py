@@ -48,12 +48,66 @@ def short_name(name: str) -> str:
     return " ".join(words).strip(" ,") or (name or "").strip()
 
 
+# Sites that mostly republish machine-written stock blurbs: noise, not news.
+JUNK = re.compile(r"marketbeat|tickerreport|defenseworld\.net|etfdailynews|americanbankingnews|lincolnianonline|"
+                  r"themarketsdaily|wkrb13|modernreaders|zolmax|dailypolitical|cerbatgem|enterpriseleader|com-unik|"
+                  r"financial-market-news|weekherald|stocktradersdaily|stock traders daily|kalkine|ainvest|ad hoc news|"
+                  r"marketscreener.*\bsponsored|gurufocus.*insider|stocktitan.*sec filing|investing\.com.*insider|"
+                  r"thecerbatgem|transcriptdaily|sportsperspectives|registrarjournal|baseballnewssource|thestockobserver|"
+                  r"tickerreport|equities\.com|newsheater|marketsdaily|themarketsdaily|nasdaq\.com.*rss", re.I)
+# Outlets for the "major outlets only" filter.
+MAJOR = re.compile(r"reuters|bloomberg|financial times|\bft\b|wall street journal|\bwsj\b|cnbc|barron|marketwatch|"
+                   r"yahoo finance|nikkei|yonhap|korea herald|korea times|korea economic daily|koreajoongang|maeil|"
+                   r"chosun|hankyung|globes|calcalist|themarker|haaretz|times of israel|jerusalem post|ynet|tv10|"
+                   r"handelsblatt|les echos|il sole|kauppalehti|helsingin sanomat|dagens industri|\bdi\b|e24|"
+                   r"defense news|breaking defense|janes|defense one|the defense post|seeking alpha|investing\.com|"
+                   r"business wire|pr newswire|globenewswire|cision|accesswire|economist|forbes|fortune|axios|"
+                   r"associated press|\bap\b|afp|the information|techcrunch|the verge|electrek|digitimes|trendforce|"
+                   r"simply wall st|zacks|motley fool|morningstar|benzinga|tipranks|investor's business daily|"
+                   r"frankfurter|faz|boersen-zeitung|milano finanza|expansion|cinco d[ií]as|affarsvarlden|"
+                   r"finanzen|euronext|mint|economic times|scmp|caixin|asahi|nhk|the australian|afr", re.I)
+
+
+def is_junk(item: dict) -> bool:
+    return bool(JUNK.search(f'{item.get("source") or ""} {item.get("link") or ""}'))
+
+
+def is_major(item: dict) -> bool:
+    return bool(MAJOR.search(item.get("source") or ""))
+
+
+def about(item: dict, name_en: str, ticker: str = "", name_local: str = "") -> bool:
+    """Does the headline actually name the company? Google matches the name anywhere in the article, which brings in
+    pieces that only mention it in passing or are about something else with the same word."""
+    title = f'{item.get("title") or ""} {item.get("title_local") or ""}'
+    short = short_name(name_en)
+    if short and re.search(rf"(?<![\w]){re.escape(short)}(?![\w])", title, re.I):
+        return True
+    first = short.split()[0] if short else ""
+    if len(short.split()) > 1 and len(first) >= 5 and re.search(rf"(?<![\w]){re.escape(first)}(?![\w])", title, re.I):
+        return True                                   # 'Samsung' for Samsung Electronics, 'Hanwha' for Hanwha Aerospace
+    if ticker and re.fullmatch(r"[A-Z]{2,6}", ticker) and re.search(rf"(?<![\w$]){re.escape(ticker)}(?![\w])", title):
+        return True
+    local = short_name(name_local) if name_local else ""
+    return bool(local and local != short and local in title)
+
+
+def clean(items: list[dict], name_en: str, ticker: str = "", name_local: str = "") -> list[dict]:
+    return [i for i in items if not is_junk(i) and about(i, name_en, ticker, name_local)]
+
+
 def english_news(name_en: str, ticker: str, limit: int = 10) -> list[dict]:
-    return google_news(f'"{short_name(name_en)}" when:30d', limit=limit)
+    short = short_name(name_en)
+    context = f" OR {ticker}" if re.fullmatch(r"[A-Z]{2,6}", ticker or "") else ""
+    # Bias Google towards business coverage, so 'Apple' or 'Avio' doesn't bring in fruit or aviation stories.
+    items = google_news(f'"{short}" (shares OR stock OR results OR earnings OR investors OR CEO OR order OR contract{context}) '
+                        f'when:30d', limit=limit * 2)
+    return clean(items, name_en, ticker)[:limit]
 
 
 def local_news(name_local: str, params: dict, src_lang: str, limit: int = 10) -> list[dict]:
-    items = google_news(f'"{short_name(name_local)}" when:14d', limit=limit, **params)
+    items = [i for i in google_news(f'"{short_name(name_local)}" when:14d', limit=limit * 2, **params)
+             if not is_junk(i) and short_name(name_local) in (i.get("title") or "")][:limit]
     if items and src_lang != "en":
         english = translate_lines([i["title"] for i in items], src_lang)
         for item, en in zip(items, english):
@@ -110,8 +164,9 @@ def yahoo_news(market: str, ticker: str, limit: int = 15) -> list[dict]:
 
 
 def company_news(name_en: str, ticker: str, market: str = "", limit: int = 15) -> list[dict]:
-    """Google News plus Yahoo Finance for one company, merged."""
-    return merge(english_news(name_en, ticker, limit), yahoo_news(market, ticker) if market else [], limit=limit)
+    """Google News plus Yahoo Finance for one company, merged, keeping only headlines that name the company."""
+    yahoo = clean(yahoo_news(market, ticker), name_en, ticker) if market else []
+    return merge(english_news(name_en, ticker, limit), yahoo, limit=limit)
 
 
 # Defence industry news by region. Queries name the region's listed defence companies plus the trade press, so

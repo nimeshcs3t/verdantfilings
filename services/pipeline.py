@@ -28,6 +28,19 @@ LISTING_MAX_AGE = timedelta(hours=24)
 MAX_OVERVIEWS_PER_RUN = 20
 
 
+def markets_off() -> set[str]:
+    """Markets the admin has switched off: their filings aren't fetched and they aren't flagged as problems."""
+    from core.usage import get_state
+    return {m for m in (get_state("markets_off") or "").split(",") if m}
+
+
+def set_market_off(market: str, off: bool) -> None:
+    from core.usage import set_state
+    now = markets_off()
+    now = now | {market} if off else now - {market}
+    set_state("markets_off", ",".join(sorted(now)))
+
+
 # ---- company listings --------------------------------------------------------------------
 def refresh_listings(force: bool = False) -> int:
     """Worker only: copy each exchange's full company list into the database once a day."""
@@ -141,6 +154,8 @@ def sync_company(market: str, ticker: str, force: bool = False, from_admin: bool
     """Pull recent filings for one company (the worker, or the admin's 'fetch now'). Returns how many were new."""
     if not direct_fetch() and not from_admin:
         return 0
+    if not from_admin and market in markets_off():
+        return 0                                   # switched off in Admin (e.g. Tel Aviv while MAYA blocks the app)
     comp = get_company(market, ticker)
     if comp is None:
         return 0
@@ -392,13 +407,14 @@ def run_once() -> dict:
             except Exception as exc:
                 stats["errors"] += 1
                 log.warning("sync failed for %s:%s: %s", market, ticker, exc)
-        from . import bot, briefs, connections, digests, events, financials, housekeeping, insiders, irwatch, journal, screener, logos, notes, portfolio, signals
+        from . import bot, briefs, connections, digests, events, financials, housekeeping, insiders, irmail, irwatch, journal, screener, logos, notes, portfolio, signals
         from .alerts import run_alerts
         # (stats key, job, minimum minutes between runs; 0 = every run)
         steps = [("retranslated", retranslate_titles, 0), ("summaries", process_overviews, 0), (None, run_alerts, 0),
                  ("commands", bot.process_updates, 0), ("price_alerts", portfolio.check_alerts, 0),
                  ("events", events.refresh, 30), ("insiders", insiders.refresh, 60),
                  ("investor_pages", irwatch.refresh, 60),
+                 ("ir_inbox", irmail.refresh, 60),
                  ("financials", financials.refresh, 360), ("briefs", briefs.refresh, 360), ("logos", logos.refresh, 360),
                  ("fair_value", _fair_value_alerts, 30), ("journal", journal.send_reminders, 60),
                  ("report_notes", notes.refresh, 60), ("insider_alerts", signals.send_insider_alerts, 60),

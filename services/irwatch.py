@@ -173,3 +173,79 @@ def refresh() -> int:
         except Exception as exc:
             log.warning("investor page check failed for %s: %s", key, exc)
     return total
+
+
+# ---- finding investor pages ----------------------------------------------------------------------------------
+IR_WORDS = re.compile(r"investor|\bir\b|shareholder|투자정보|투자자|משקיעים|sijoittaj|investerare|investorer|"
+                      r"aktionär|azionisti|investisseurs|inversores|株主|投資家", re.I)
+PATHS = ["/investors", "/investor-relations", "/en/investors", "/en/investor-relations", "/ir", "/en/ir", "/investor",
+         "/investors/news", "/investors/press-releases", "/en/investors/releases", "/press-releases", "/news",
+         "/media/press-releases", "/en/media/news"]
+
+
+def wikidata_site(name: str) -> str | None:
+    """A company's official website from Wikidata (property P856)."""
+    try:
+        r = requests.get("https://www.wikidata.org/w/api.php", params={
+            "action": "wbsearchentities", "search": name, "language": "en", "type": "item", "limit": 5,
+            "format": "json"}, headers={"User-Agent": "VerdantTerminal/1.0 (personal research tool)"}, timeout=15)
+        ids = [h["id"] for h in r.json().get("search", [])]
+        if not ids:
+            return None
+        r = requests.get("https://www.wikidata.org/w/api.php", params={
+            "action": "wbgetentities", "ids": "|".join(ids), "props": "claims", "format": "json"},
+            headers={"User-Agent": "VerdantTerminal/1.0 (personal research tool)"}, timeout=15)
+        for qid in ids:
+            claims = (r.json().get("entities", {}).get(qid, {}).get("claims") or {})
+            for c in claims.get("P856", []):
+                v = c.get("mainsnak", {}).get("datavalue", {}).get("value")
+                if isinstance(v, str) and v.startswith("http"):
+                    return v
+    except (requests.RequestException, ValueError, KeyError):
+        return None
+    return None
+
+
+def find_page(site: str) -> tuple[str | None, int]:
+    """The page on a company's site with the most report links: links the home page labels 'Investors' first,
+    then the usual addresses."""
+    site = site.rstrip("/")
+    candidates = []
+    try:
+        r = requests.get(site, headers=HEADERS, timeout=20)
+        for m in re.finditer(r"<a\b[^>]*?href\s*=\s*[\"']([^\"'#]+)[\"'][^>]*>(.*?)</a>", r.text[:800000], re.S | re.I):
+            text = " ".join(re.sub(r"<[^>]+>", " ", m.group(2)).split())
+            if IR_WORDS.search(text) or IR_WORDS.search(m.group(1)):
+                candidates.append(urljoin(r.url, m.group(1)))
+    except requests.RequestException:
+        pass
+    candidates += [site + p for p in PATHS]
+    best, best_n = None, 0
+    for url in list(dict.fromkeys(candidates))[:12]:
+        try:
+            n = len(links(url))
+        except requests.RequestException:
+            continue
+        if n > best_n:
+            best, best_n = url, n
+        if best_n >= 12:
+            break
+    return (best, best_n) if best_n >= 3 else (None, best_n)
+
+
+def auto_watch(market: str, ticker: str) -> str | None:
+    """Find and start watching a company's investor page. Returns the page, or None."""
+    from .logos import website
+    if get(market, ticker):
+        return get(market, ticker)["url"]
+    with get_engine().connect() as conn:
+        name = conn.execute(select(companies.c.name_en).where(companies.c.market == market,
+                                                              companies.c.ticker == ticker)).scalar()
+    site = website(market, ticker) or (wikidata_site(name) if name else None)
+    if not site:
+        return None
+    page, _ = find_page(site)
+    if not page:
+        return None
+    n, err = add(market, ticker, page)
+    return page if n and not err else None

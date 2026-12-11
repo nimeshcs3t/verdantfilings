@@ -567,6 +567,16 @@ div[class*="st-key-flag-"] button p { font-size:.7rem !important; }
 .mon th.l, .mon td.l { text-align:left; } .mon tr:hover td { background:#0B0F11; }
 .mon td.tk { color:var(--pine); } .mon td.dim { color:var(--muted); }
 .mon-wrap { overflow-x:auto; }
+/* watched page items */
+.pi-type { color:var(--cyan); font-size:.74rem; text-transform:uppercase; letter-spacing:.05em; margin:12px 0 2px;
+  border-bottom:1px solid var(--rule); padding-bottom:3px; } .pi-type span { color:var(--muted); }
+.pi { display:grid; grid-template-columns:86px 1fr; gap:10px; padding:5px 0; border-bottom:1px solid #111517; }
+.pi-d { color:var(--muted); font-size:.74rem; padding-top:2px; }
+.pi a { color:var(--ink); font-size:.86rem; text-decoration:none; } .pi a:hover { color:var(--pine); }
+.pi-s { color:var(--muted); font-size:.78rem; margin-top:2px; line-height:1.45; }
+.pi-more summary { color:var(--cyan); font-size:.72rem; cursor:pointer; margin-top:3px; }
+.pi-more div { font-size:.8rem; line-height:1.5; color:var(--body-en); margin-top:4px; max-height:320px; overflow:auto;
+  white-space:pre-wrap; }
 /* results card */
 .rc { border:1px solid var(--rule); background:var(--card); padding:12px 14px; }
 .rc-top { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px; }

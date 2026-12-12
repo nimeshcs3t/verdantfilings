@@ -624,6 +624,7 @@ div[class*="st-key-tl-item-"] { position:relative; }
 .nf-kind { font-size:.62rem; border:1px solid; padding:0 4px; text-transform:uppercase; letter-spacing:.03em; line-height:14px; }
 .nf-co { color:var(--pine) !important; font-size:.74rem; text-decoration:none; } .nf-co:hover { text-decoration:underline; }
 .nf-meta { color:var(--muted); font-size:.72rem; }
+.nf-when { color:var(--muted); font-size:.72rem; margin-left:auto; white-space:nowrap; } .nf-when b { color:var(--ink); font-weight:500; }
 .nf a { color:var(--ink); font-size:.86rem; text-decoration:none; line-height:1.4; } .nf a:hover { color:var(--pine); }
 /* company links in Today's headlines */
 .co-links { display:flex; flex-wrap:wrap; gap:6px; margin:4px 0 8px; }

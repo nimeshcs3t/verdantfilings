@@ -99,7 +99,7 @@ terminal.bar(pages, current)
 with st.container(key="bottomnav", horizontal=True, gap=None):
     for name, icon, label in (("today", ":material/today:", "Today"), ("company", ":material/domain:", "Companies"),
                               ("portfolio", ":material/donut_large:", "Portfolio"),
-                              ("calendar", ":material/calendar_month:", "Calendar"), ("search", ":material/search:", "Search")):
+                              ("news", ":material/newspaper:", "News"), ("search", ":material/search:", "Search")):
         st.page_link(pages[name], label=label, icon=icon)
 
 terminal.status_bar(user)

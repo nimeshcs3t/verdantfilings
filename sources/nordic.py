@@ -177,6 +177,17 @@ class NordicSource(FilingSource):
         except Exception as exc:
             log.info("couldn't store Nasdaq name for %s: %s", company.ticker, exc)
 
+    def _filing(self, i: dict, company: Company) -> Filing | None:
+        try:
+            when = datetime.strptime(str(i.get("published") or i.get("releaseTime"))[:10], "%Y-%m-%d").date()
+        except ValueError:
+            return None
+        title = " ".join((i.get("headline") or "").split())
+        english = title if i.get("language") == "en" else ""
+        return Filing(uid=f"{self.market}:{i.get('disclosureId')}", market=self.market, ticker=company.ticker,
+                      company_name=company.name_en, filed_date=when, title_local=title,
+                      filer=i.get("cnsCategory") or "", url=i.get("messageUrl") or "", title_en=english)
+
     def list_filings(self, company: Company, start: date, end: date) -> list[Filing]:
         items = self._items(company, start, end)
         # the same release often comes in English and the local language at the same minute: keep the English one,

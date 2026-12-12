@@ -7,7 +7,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from core.ui import esc, html_block, page_header
+from core.ui import co_href, esc, html_block, page_header
 from services import groups, ideas as svc, journal
 
 UP, DOWN = "#33D17A", "#FF5A4E"
@@ -63,6 +63,7 @@ def _table(user: dict, rows: list[dict]) -> pd.DataFrame:
         pct = (lambda v: round(v * 100, 1) if v is not None else None)
         data.append({
             "#": i, "Ticker": r["ticker"], "Company": r.get("name") or r["ticker"],
+            "Page": co_href(r["market"], r["ticker"]),
             "Type": svc.TYPES.get(r.get("lynch_type") or "", ""),
             "Sector": ((sectors.get(key) or {}).get("sector") or {}).get("name", ""),
             "Added": added_day, "Price then": then, "Since added": pct(change),
@@ -132,10 +133,12 @@ def ideas_tab(user: dict) -> None:
     event = st.dataframe(
         _style(df), hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="idea-table",
         height=min(35 * (len(df) + 1) + 3, 720),
-        column_order=["#", "Ticker", "Company", "Added", "Price then", "Since added", "Type", "Sector", "Price", "1D", "1M", "12M", "From high", "Mkt cap",
+        column_order=["#", "Ticker", "Page", "Company", "Added", "Price then", "Since added", "Type", "Sector", "Price", "1D", "1M", "12M", "From high", "Mkt cap",
                       "Shares", "P/E", "EBIT %", "Rev y/y", "Next report", "Insiders 12m", "Notes", "Source", "Link", "Decision"],
         column_config={
             "#": st.column_config.NumberColumn(width=40), "Ticker": st.column_config.TextColumn(width="small"),
+            "Page": st.column_config.LinkColumn("Page", display_text="Open ↗", width="small",
+                                                help="Opens the company page in a new tab"),
             "Company": st.column_config.TextColumn(width="medium"), "Type": st.column_config.TextColumn(width="small"),
             "Price": st.column_config.NumberColumn(format="%.2f"),
             "Added": st.column_config.DateColumn(format="DD MMM YYYY", help="When you added the idea"),

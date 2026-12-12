@@ -567,6 +567,12 @@ div[class*="st-key-flag-"] button p { font-size:.7rem !important; }
 .mon th.l, .mon td.l { text-align:left; } .mon tr:hover td { background:#0B0F11; }
 .mon td.tk { color:var(--pine); } .mon td.dim { color:var(--muted); }
 .mon-wrap { overflow-x:auto; }
+/* links you've opened before turn a muted violet */
+.nf a:visited, .news a:visited, .pi a:visited, .bk-item a:visited, .ss-row a:visited, .fl-title a:visited,
+.stApp .stMarkdown a:not(.co-link):not(.nf-co):visited { color:#A99BD8 !important; }
+.co-link { color:inherit; text-decoration:none; } .co-link:hover { color:var(--pine); text-decoration:underline; }
+.co-link.tk { color:var(--muted); } .co-link.tk:hover { color:var(--pine); }
+.nf-sec { font-size:.66rem; color:var(--muted); border:1px dashed var(--rule-strong); padding:0 4px; }
 /* watched page items */
 .pi-type { color:var(--cyan); font-size:.74rem; text-transform:uppercase; letter-spacing:.05em; margin:12px 0 2px;
   border-bottom:1px solid var(--rule); padding-bottom:3px; } .pi-type span { color:var(--muted); }
@@ -766,14 +772,42 @@ def summary_html(text: str) -> str:
     return '<div class="summary"><ul>' + "".join(f"<li>{esc(i)}</li>" for i in items) + "</ul></div>"
 
 
+def co_href(market: str, ticker: str) -> str:
+    """Address of a company's page in this app (opens it directly, also from a new tab)."""
+    from urllib.parse import quote
+    return f"/company?m={quote(market or '')}&t={quote(ticker or '')}"
+
+
+def co_link(market: str, ticker: str, text: str, cls: str = "co-link") -> str:
+    """Company name or ticker as a link to its page."""
+    return (f'<a class="{cls}" href="{co_href(market, ticker)}" target="_self" title="Open the company page">'
+            f'{esc(text)}</a>')
+
+
+def ticker_links(df, market_col: str = "Market", ticker_col: str = "Ticker"):
+    """Turn a table's ticker column into links to the company pages (show with ticker_column())."""
+    if df is None or df.empty or ticker_col not in df or market_col not in df:
+        return df
+    df = df.copy()
+    df[ticker_col] = [co_href(m, t) for m, t in zip(df[market_col], df[ticker_col])]
+    return df
+
+
+def ticker_column(label: str = "Ticker"):
+    import streamlit as st
+    return st.column_config.LinkColumn(label, display_text=r"t=([^&]+)$", help="Opens the company page")
+
+
 def filing_row_html(f: dict, show_company: bool = True, is_new: bool = False, country: str = "",
                     category: str = "other", move: str = "", starred: bool = False, important: bool = False,
                     mark: str | None = None, notes: int = 0, show_date: bool = True) -> str:
     dot = '<span class="fl-new" title="Added in the last 2 hours"></span>' if is_new else ""
     star = '<span class="fl-star" title="You marked this Important">★</span>' if starred else ""
     where = f'<span class="fl-tk">{esc(country)}</span>' if country else ""
-    company = (f'<div class="fl-co">{dot}{star}{logo_html(f["company_name"], f["ticker"], market=f.get("market"))}{esc(f["company_name"])}'
-               f'<span class="fl-tk">{esc(f["ticker"])}</span>{where}</div>' if show_company else "")
+    company = (f'<div class="fl-co">{dot}{star}{logo_html(f["company_name"], f["ticker"], market=f.get("market"))}'
+               f'{co_link(f.get("market"), f["ticker"], f["company_name"])}'
+               f'<span class="fl-tk">{co_link(f.get("market"), f["ticker"], f["ticker"], "co-link tk")}</span>{where}</div>'
+               if show_company else "")
     lead = "" if show_company else dot + star
     flag = '<span class="fl-flag">Price sensitive</span>' if f.get("price_sensitive") else ""
     if important:

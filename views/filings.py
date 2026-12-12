@@ -7,7 +7,7 @@ from datetime import date, timedelta
 import pandas as pd
 import streamlit as st
 
-from core.ui import html_block, page_header
+from core.ui import ticker_column, ticker_links, html_block, page_header
 from services import personal, portfolio, watch
 from services.classify import categorize, label
 from services.pipeline import filings_for
@@ -80,10 +80,10 @@ def page() -> None:
         df = df[df["Title"].str.lower().str.contains(t, regex=False) | df["Original title"].str.lower().str.contains(t, regex=False)]
     st.caption(f"{len(df)} filing{'s' if len(df) != 1 else ''} from {df['Company'].nunique()} compan"
                f"{'y' if df['Company'].nunique() == 1 else 'ies'}. Click a column name to sort.")
-    st.dataframe(df, hide_index=True, width="stretch", height=min(35 * (len(df) + 1) + 3, 760),
+    st.dataframe(ticker_links(df), hide_index=True, width="stretch", height=min(35 * (len(df) + 1) + 3, 760),
                  column_order=["Date", "Company", "Ticker", "Market", "Type", "Title", "Flag", "Link"],
                  column_config={"Date": st.column_config.DateColumn(format="D MMM YYYY", width="small"),
-                                "Ticker": st.column_config.TextColumn(width="small"),
+                                "Ticker": ticker_column(),
                                 "Market": st.column_config.TextColumn(width="small"),
                                 "Title": st.column_config.TextColumn(width="large"),
                                 "Flag": st.column_config.TextColumn(width=90),

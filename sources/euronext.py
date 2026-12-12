@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 
 from core.config import get_secret
 
-from .base import Company, Filing, FilingSource
+from .base import Company, Filing, FilingSource, SourceBusy
 from .doctext import any_text, html_text
 from .webhttp import PoliteClient
 
@@ -333,6 +333,19 @@ class ItalySource(EuronextSource):
     def list_filings(self, company: Company, start: date, end: date) -> list[Filing]:
         if not company.source_id.startswith("em:"):
             return super().list_filings(company, start, end)
+        try:
+            return self._em_filings(company, start, end)
+        except SourceBusy:
+            # eMarket refuses or is paused: use the company's Euronext press releases meanwhile
+            alt = EuronextSource.resolve(self, company.ticker)
+            if not alt:
+                raise
+            got = super().list_filings(Company(self.market, company.ticker, alt.source_id, company.name_local,
+                                               company.name_en), start, end)
+            log.info("eMarket paused: %d Euronext releases used for %s", len(got), company.ticker)
+            return got
+
+    def _em_filings(self, company: Company, start: date, end: date) -> list[Filing]:
         out = []
         for page in range(5):
             cid = company.source_id[3:]
@@ -349,6 +362,12 @@ class ItalySource(EuronextSource):
         return out
 
     def market_feed(self) -> list[dict]:
+        try:
+            return self._em_feed()
+        except SourceBusy:
+            return super().market_feed() if hasattr(EuronextSource, "market_feed") else []
+
+    def _em_feed(self) -> list[dict]:
         out = []
         for page in range(3):
             for r in self._em_list(page=page):

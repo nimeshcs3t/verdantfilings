@@ -15,12 +15,13 @@ from core.ui import esc, relative_time
 from services import news
 
 KINDS = ["Company news", "Press releases", "Investor pages", "IR emails", "Local news", "Defence", "Tel Aviv (TV10)",
-         "Substack"]
+         "My websites", "Substack"]
+SMALL_USD = 2e9            # 'smaller companies': market value under $2bn
 # Newswires companies publish their own releases through.
 WIRES = re.compile(r"business ?wire|pr ?newswire|globe ?newswire|cision|accesswire|newsfile|\bmfn\b|notified|"
                    r"eqs|dgap|ritzau|newsweb|euronext|nasdaq omx|investegate|rns\b|marketwired|prweb|einpresswire|"
                    r"newswire|korea ?newswire|press release", re.I)
-KIND_COLOUR = {"Company news": "var(--ink)", "Press releases": "#4DD0E1", "Investor pages": "var(--pine)", "IR emails": "#FFD24D",
+KIND_COLOUR = {"Company news": "var(--ink)", "Press releases": "#4DD0E1", "My websites": "#9CCC65", "Investor pages": "var(--pine)", "IR emails": "#FFD24D",
                "Local news": "var(--cyan)", "Defence": "#FF8A65", "Tel Aviv (TV10)": "#C792EA", "Substack": "#33D17A"}
 
 
@@ -89,6 +90,13 @@ def collect(user: dict, kinds: list[str], cos: dict, per_company: int = 8) -> li
     if "Tel Aviv (TV10)" in kinds:
         for i in cached_tv10():
             items.append({**i, "kind": "Tel Aviv (TV10)", "company": ""})
+    if "My websites" in kinds:
+        from concurrent.futures import ThreadPoolExecutor
+        from services import settings as settings_svc
+        sites = settings_svc.get(user["id"]).get("news_sites") or []
+        with ThreadPoolExecutor(max_workers=8) as pool:        # 30 sites at once, each cached for 30 minutes
+            for got in pool.map(lambda s_: _site_safe(s_), sites):
+                items += got
     if "Substack" in kinds:
         from services import settings as settings_svc
         from services import substack
@@ -100,8 +108,108 @@ def collect(user: dict, kinds: list[str], cos: dict, per_company: int = 8) -> li
                 text = f'{p["title"]} {p["summary"]} {p["body"][:6000]}'
                 hit = next((t for t, test in tests if test(text)), "")
                 items.append({"title": p["title"], "link": p["link"], "source": p["source"], "published": p["published"],
-                              "kind": "Substack", "company": hit})
+                              "kind": "Substack", "company": hit,
+                              "market": next((m for (m, t) in cos if t == hit), "")})
+    return tag(items, user)
+
+
+@st.cache_data(ttl=12 * 3600, show_spinner=False)
+def mcap_usd(market: str, ticker: str) -> float | None:
+    """Market value in US dollars from shares outstanding and the last close, where both are known."""
+    from sqlalchemy import select as _sel
+    from core.db import company_meta
+    from services import portfolio, prices
+    with get_engine().connect() as conn:
+        shares = conn.execute(_sel(company_meta.c.shares).where(company_meta.c.market == market,
+                                                               company_meta.c.ticker == ticker)).scalar()
+    if not shares:
+        return None
+    try:
+        h = portfolio.price_history(market, ticker, years=0.05)
+        if not h:
+            return None
+        cur = portfolio.CURRENCY.get(market, "USD")
+        fx = 1.0 if cur == "USD" else (prices.fx_history(cur, 1) or [(None, None)])[-1][1]
+        return shares * h[-1][1] * fx if fx else None
+    except Exception:
+        return None
+
+
+def is_smaller(market: str, ticker: str) -> bool:
+    """Non-US companies, and US companies worth under $2bn (when the value is known)."""
+    if market and market not in ("US",):
+        return True
+    v = mcap_usd(market, ticker) if market and ticker else None
+    return v is not None and v < SMALL_USD
+
+
+def tag(items: list[dict], user: dict) -> list[dict]:
+    """Add each item's sector (your own sectors from the Sectors & themes settings; Defence for defence news) and
+    whether it's about a smaller or non-US company."""
+    from services import groups
+    try:
+        sectors = groups.assignments(user["id"])
+    except Exception:
+        sectors = {}
+    for i in items:
+        if not i.get("sector"):
+            key = (i.get("market") or "", i.get("company") or "")
+            name = ((sectors.get(key) or {}).get("sector") or {}).get("name")
+            if not name and key[1]:
+                name = _auto_sector(*key)
+            i["sector"] = name or {"Defence": "Defence", "Tel Aviv (TV10)": "Israel market",
+                                   "Substack": "Newsletters"}.get(i["kind"], "Unassigned")
+        i["smaller"] = is_smaller(i.get("market") or "", i.get("company") or "") if i.get("company") else \
+            i["kind"] in ("Tel Aviv (TV10)",) or i.get("region") in ("Korea", "Israel", "Europe")
     return items
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def _auto_sector(market: str, ticker: str) -> str | None:
+    from services.consensus import sector
+    try:
+        return sector(market, ticker)
+    except Exception:
+        return None
+
+
+def _site_safe(site: dict) -> list[dict]:
+    try:
+        return site_items(site["url"], site.get("name") or site["url"], site.get("sector") or "")
+    except Exception:
+        return []
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def site_items(url: str, name: str, sector: str) -> list[dict]:
+    """A news website the member added: its feed, or its news page read like an investor page."""
+    from services import irwatch
+    try:
+        rows = irwatch.entries(url)
+    except Exception:
+        return []
+    out = []
+    for e in rows[:30]:
+        when = None
+        if e.get("date"):
+            try:
+                when = datetime.fromisoformat(e["date"]).replace(tzinfo=timezone.utc)
+            except ValueError:
+                when = None
+        out.append({"title": e["title"], "link": e["link"], "source": name, "published": when, "kind": "My websites",
+                    "company": "", "sector": sector or "Unassigned", "summary": e.get("summary", "")})
+    # Hebrew, Ukrainian or other non-English headlines (TV10, Militarnyi): translated, original kept underneath
+    from services.translate import looks_english, translate_lines
+    todo = [i for i in out if not looks_english(i["title"])]
+    if todo:
+        try:
+            english = translate_lines([i["title"] for i in todo], "auto")
+            for i, en in zip(todo, english):
+                if en and en != i["title"]:
+                    i["title_local"], i["title"] = i["title"], en
+        except Exception:
+            pass
+    return out
 
 
 def dedupe(items: list[dict]) -> list[dict]:
@@ -115,7 +223,7 @@ def dedupe(items: list[dict]) -> list[dict]:
 
 
 def apply_filters(items: list[dict], days: int | None = None, major_only: bool = False, text: str = "",
-                  companies: set | None = None) -> list[dict]:
+                  companies: set | None = None, sectors: set | None = None, smaller: bool = False) -> list[dict]:
     out = []
     since = _now() - timedelta(days=days) if days else None
     word = text.strip().lower()
@@ -128,6 +236,10 @@ def apply_filters(items: list[dict], days: int | None = None, major_only: bool =
             continue
         if companies and i.get("company") not in companies:
             continue
+        if sectors and i.get("sector") not in sectors:
+            continue
+        if smaller and not i.get("smaller"):
+            continue
         out.append(i)
     return out
 
@@ -136,12 +248,14 @@ def render(items: list[dict], limit: int = 80) -> str:
     rows = []
     for i in items[:limit]:
         colour = KIND_COLOUR.get(i["kind"], "var(--muted)")
-        co = (f'<a class="nf-co" href="/company?m={esc(i.get("market") or "")}&t={esc(i["company"])}" target="_blank" '
-              f'rel="noopener" title="Open the company page">{esc(i["company"])}</a>') if i.get("company") else ""
+        co = (f'<a class="nf-co" href="/company?m={esc(i.get("market") or "")}&t={esc(i["company"])}" target="_self" '
+              f'title="Open the company page">{esc(i["company"])}</a>') if i.get("company") else ""
+        sec = (f'<span class="nf-sec">{esc(i["sector"])}</span>' if i.get("sector") and i["sector"] != "Unassigned"
+               else "")
         orig = f'<div class="news-orig ko">{esc(i["title_local"])}</div>' if i.get("title_local") else ""
         link = esc(i.get("link") or "#")
         rows.append(f'<div class="nf"><div class="nf-top"><span class="nf-kind" style="color:{colour};border-color:{colour}">'
-                    f'{esc(i["kind"])}</span>{co}<span class="nf-meta">{esc(i.get("source") or "")}'
+                    f'{esc(i["kind"])}</span>{co}{sec}<span class="nf-meta">{esc(i.get("source") or "")}'
                     f'{" · " + esc(relative_time(i["published"])) if i.get("published") else ""}</span></div>'
                     f'<a href="{link}" target="_blank" rel="noopener noreferrer">{esc(i.get("title") or "")}</a>{orig}</div>')
     return "".join(rows) or '<div class="empty">Nothing matches these filters.</div>'

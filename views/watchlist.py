@@ -2,7 +2,7 @@ import streamlit as st
 
 from core import nav
 from core.plans import watchlist_limit
-from core.ui import esc, groups_html, html_block, logo_html, page_header
+from core.ui import co_link, esc, groups_html, html_block, logo_html, page_header
 from services import groups, personal, prices, shared, telegram, watch
 from sources import get_source
 
@@ -50,8 +50,8 @@ def my_list() -> None:
         h = hist.get(pair) or []
         country = f'<span class="fl-tk">{esc(get_source(w["market"]).country)}</span>' if several else ""
         c1, c2, c3, c4, c5 = st.columns([3, 1.6, 1.4, 0.8, 0.9], vertical_alignment="center")
-        c1.markdown(f'<div class="fl-co">{logo_html(w["name_en"], w["ticker"], market=w["market"])}{esc(w["name_en"])}'
-                    f'<span class="fl-tk">{esc(w["ticker"])}</span>{country}</div>'
+        c1.markdown(f'<div class="fl-co">{logo_html(w["name_en"], w["ticker"], market=w["market"])}{co_link(w["market"], w["ticker"], w["name_en"])}'
+                    f'<span class="fl-tk">{co_link(w["market"], w["ticker"], w["ticker"], "co-link tk")}</span>{country}</div>'
                     f'<div class="fl-orig ko" style="margin-left:33px">'
                     f'{esc(w["name_local"]) if w["name_local"] != w["name_en"] else ""}'
                     f'{" · " if w["name_local"] != w["name_en"] and outstanding.get(pair) else ""}'
@@ -206,8 +206,8 @@ def shared_lists_tab(user: dict, lists: list[dict]) -> None:
         src = get_source(it["market"])
         recent = len(filings_for([(it["market"], it["ticker"])], src.today() - timedelta(days=7))) if src else 0
         c1, c2, c3 = st.columns([5, 1.2, 0.8], vertical_alignment="center")
-        c1.markdown(f'<div class="fl-co">{logo_html(comp["name_en"], it["ticker"], market=it["market"])}{esc(comp["name_en"])}'
-                    f'<span class="fl-tk">{esc(it["ticker"])}</span><span class="fl-tk">{esc(src.country if src else "")}</span>'
+        c1.markdown(f'<div class="fl-co">{logo_html(comp["name_en"], it["ticker"], market=it["market"])}{co_link(it["market"], it["ticker"], comp["name_en"])}'
+                    f'<span class="fl-tk">{co_link(it["market"], it["ticker"], it["ticker"], "co-link tk")}</span><span class="fl-tk">{esc(src.country if src else "")}</span>'
                     f'<span class="fl-tk">{recent} filings this week</span></div>'
                     f'<div class="fl-orig">added by {esc(it.get("username") or "?")}{": " + esc(it["note"]) if it.get("note") else ""}</div>',
                     unsafe_allow_html=True)

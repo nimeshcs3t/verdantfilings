@@ -2,7 +2,7 @@ from datetime import date, timedelta
 
 import streamlit as st
 
-from core.ui import esc, html_block, logo_html, page_header
+from core.ui import co_link, esc, html_block, logo_html, page_header
 from services import journal, portfolio, watch
 from services.pipeline import get_company
 
@@ -66,7 +66,8 @@ def entry_card(e: dict, show_company: bool = True, key: str = "j") -> None:
     if show_company and e["ticker"]:
         comp = get_company(e["market"], e["ticker"], resolve=False) or {}
         name = (f'<div class="fl-co">{logo_html(comp.get("name_en", e["ticker"]), e["ticker"], market=e["market"])}'
-                f'{esc(comp.get("name_en", e["ticker"]))}<span class="fl-tk">{esc(e["ticker"])}</span></div>')
+                f'{co_link(e["market"], e["ticker"], comp.get("name_en", e["ticker"]))}'
+                f'<span class="fl-tk">{co_link(e["market"], e["ticker"], e["ticker"], "co-link tk")}</span></div>')
     stars = "●" * (e["conviction"] or 0) + "○" * (5 - (e["conviction"] or 0)) if e["conviction"] else ""
     if e.get("target_price"):
         stars += f"  Target {e['target_price']:,.2f}"

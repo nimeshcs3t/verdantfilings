@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-from core.ui import esc, html_block, page_header
+from core.ui import ticker_column, ticker_links, esc, html_block, page_header
 from services import irmail, irwatch
 from . import newsfeed
 
@@ -69,7 +69,8 @@ def companies_tab(cos: dict) -> None:
                      "Newsroom": (news or {}).get("url"), "LinkedIn": li.rstrip("/") + "/posts/" if li else None,
                      "Last checked": ((ir or news or {}).get("checked") or "")[:16].replace("T", " ")})
     df = pd.DataFrame(rows)
-    st.dataframe(df, hide_index=True, width="stretch", column_config={
+    st.dataframe(ticker_links(df), hide_index=True, width="stretch", column_config={
+        "Ticker": ticker_column(),
         "Website": st.column_config.LinkColumn(display_text=r"https?://(?:www\.)?([^/]+).*"),
         "Investor page": st.column_config.LinkColumn(display_text="Open"),
         "Newsroom": st.column_config.LinkColumn(display_text="Open"),

@@ -17,7 +17,7 @@ from .db import as_utc, companies, get_engine, run_log, utcnow
 TABS = [("today", "Today", "F1"), ("portfolio", "Portfolio", "F2"), ("filings", "Filings", "F3"),
         ("journal", "Journal", "F4"), ("company", "Company", "F5"), ("watchlist", "Watchlist", "F6"),
         ("ideas", "Ideas", "F7"), ("banks", "Bank reports", "F8"), ("substack", "Substack", "F9"),
-        ("news", "News", "F10"), ("ir", "IR", ""), ("insiders", "Insiders", ""), ("ipos", "IPOs", ""), ("calendar", "Calendar", ""),
+        ("news", "News", "F10"), ("ir", "IR", "F11"), ("insiders", "Insiders", "F12"), ("ipos", "IPOs", ""), ("calendar", "Calendar", ""),
         ("screener", "Screener", ""), ("compare", "Compare", ""), ("search", "Search", ""),
         ("account", "Account", ""), ("admin", "Admin", "")]
 
@@ -144,7 +144,7 @@ export default function(component) {
     }
   };
   const onKey = (e) => {
-    if (/^F([1-9]|10)$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (/^F([1-9]|1[0-2])$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const p = data.pages.find(x => x.fkey === e.key);
       if (p) { e.preventDefault(); e.stopPropagation(); setTriggerValue('go', p.id); }
       return;
@@ -264,7 +264,7 @@ def status_bar(user: dict) -> None:
         run = f'<span class="{"dn" if late else "up"}">● Worker ran {esc(relative_time(last))}</span>'
     st.html(f'<div class="vt-status">{run}<span>Filings today {s["today"]}</span>'
             f'<span>Following {s["companies"]}</span><span>{esc(user.get("username") or "")}</span>'
-            '<span class="r">F1–F10 pages · / command line · Esc clears</span></div>')
+            '<span class="r">F1–F12 pages · / command line · Esc clears</span></div>')
 
 
 _PANEL_JS = """

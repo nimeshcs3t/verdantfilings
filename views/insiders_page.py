@@ -11,7 +11,7 @@ import streamlit as st
 from sqlalchemy import select
 
 from core.db import company_meta, filings, get_engine, insider_tx
-from core.ui import html_block, page_header
+from core.ui import ticker_column, ticker_links, html_block, page_header
 from services import personal
 from services.classify import categorize
 from .filings import SCOPES, _pairs
@@ -173,8 +173,8 @@ def page() -> None:
         by_company["Net"] = by_company["Bought"] - by_company["Sold"]
         by_company = by_company.sort_values("Net", ascending=False)
         html_block('<div class="section">By company</div>')
-        st.dataframe(by_company, hide_index=True, width="stretch",
-                     column_config={"Bought": st.column_config.NumberColumn(format="compact", help="Value of open-market buys"),
+        st.dataframe(ticker_links(by_company), hide_index=True, width="stretch",
+                     column_config={"Ticker": ticker_column(), "Bought": st.column_config.NumberColumn(format="compact", help="Value of open-market buys"),
                                     "Sold": st.column_config.NumberColumn(format="compact", help="Value of open-market sales"),
                                     "Net": st.column_config.NumberColumn(format="compact"),
                                     "Latest": st.column_config.DateColumn(format="D MMM YYYY")})
@@ -192,8 +192,8 @@ def page() -> None:
             w = who.strip().lower()
             shown = shown[shown["Person"].str.lower().str.contains(w, regex=False) | shown["Company"].str.lower().str.contains(w, regex=False)]
         empty = [c for c in ("Shares outstanding", "% of shares") if c in shown and shown[c].isna().all()]
-        st.dataframe(shown.drop(columns=["_uid", *empty]), hide_index=True, width="stretch", height=min(35 * (len(shown) + 1) + 3, 640),
-                     column_config={"Date": st.column_config.DateColumn(format="D MMM YYYY"),
+        st.dataframe(ticker_links(shown.drop(columns=["_uid", *empty])), hide_index=True, width="stretch", height=min(35 * (len(shown) + 1) + 3, 640),
+                     column_config={"Ticker": ticker_column(), "Date": st.column_config.DateColumn(format="D MMM YYYY"),
                                     "Shares": st.column_config.NumberColumn(format="%,.0f"),
                                     "Price": st.column_config.NumberColumn(format="%,.2f"),
                                     "Value": st.column_config.NumberColumn(format="compact"),
@@ -210,8 +210,8 @@ def page() -> None:
         html_block('<div class="section">Insider filings from other markets</div>')
         st.caption("Managers' transactions, director dealings and similar notices from markets where the app lists the "
                    "filing but doesn't read the numbers. Open one to see the details, or use its Overview on Today.")
-        st.dataframe(other.drop(columns=["_uid"]), hide_index=True, width="stretch", height=min(35 * (len(other) + 1) + 3, 520),
-                     column_config={"Date": st.column_config.DateColumn(format="D MMM YYYY"),
+        st.dataframe(ticker_links(other.drop(columns=["_uid"])), hide_index=True, width="stretch", height=min(35 * (len(other) + 1) + 3, 520),
+                     column_config={"Ticker": ticker_column(), "Date": st.column_config.DateColumn(format="D MMM YYYY"),
                                     "Title": st.column_config.TextColumn(width="large"),
                                     "Filing": st.column_config.LinkColumn(display_text="Open")})
 

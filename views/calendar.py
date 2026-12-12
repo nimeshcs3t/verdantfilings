@@ -3,7 +3,7 @@ from datetime import date, timedelta
 
 import streamlit as st
 
-from core.ui import esc, html_block, logo_html, page_header
+from core.ui import ticker_column, ticker_links, esc, html_block, logo_html, page_header
 from services import events as events_svc, portfolio, watch
 
 KINDS = {"results": "Results", "meeting": "Meetings", "dividend": "Dividends and record dates", "other": "Other dates"}
@@ -106,7 +106,7 @@ def earnings_view(user: dict) -> None:
     def fmt_rev(v):
         return None if v is None else v
     data = [{"Date": r["date"], "In": (r["date"] - today).days, "Company": names.get((r["market"], r["ticker"])) or r["company"],
-             "Ticker": r["ticker"], "Date is": r["source"],
+             "Ticker": r["ticker"], "Market": r["market"], "Date is": r["source"],
              "EPS est.": r["eps_avg"], "EPS range": (f'{r["eps_low"]:.2f} to {r["eps_high"]:.2f}'
                                                      if r["eps_low"] is not None and r["eps_high"] is not None else ""),
              "Revenue est.": fmt_rev(r["rev_avg"]), "Analysts": r["analysts"], "Ccy": r["currency"] or "",
@@ -118,7 +118,8 @@ def earnings_view(user: dict) -> None:
     tomorrow = [d for d in data if d["In"] == 1]
     if tomorrow:
         st.warning("Reporting tomorrow: " + ", ".join(f'{d["Company"]} ({d["Ticker"]})' for d in tomorrow))
-    st.dataframe(df, hide_index=True, width="stretch", column_config={
+    st.dataframe(ticker_links(df), hide_index=True, width="stretch", column_config={
+        "Ticker": ticker_column(),
         "Date": st.column_config.DateColumn(format="ddd DD MMM"),
         "In": st.column_config.NumberColumn("In (days)", format="%d"),
         "Date is": st.column_config.TextColumn(help="Announced in a filing, estimated from the company's reporting "

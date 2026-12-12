@@ -197,7 +197,7 @@ def page() -> None:
     bench_symbol = BENCHMARKS[bench_label]
 
     t_over, t_hold, t_cash, t_reb, t_tx, t_goal, t_alert, t_rep = st.tabs(
-        ["Overview", "Holdings", "Cash", "Rebalance", "Transactions", "Goals", "Price alerts", "Report & share"])
+        ["Overview", "Holdings", "Cash", "Rebalance", "Transactions", "Goals", "Stop losses & alerts", "Report & share"])
     model = None
     if txs:
         with st.spinner("Calculating returns"):
@@ -781,7 +781,74 @@ def broker_import(user: dict, up, kind: str) -> None:
         st.rerun()
 
 
+def stops_section(user: dict) -> None:
+    """Stop loss per holding: a fixed price, a trailing %, or both (whichever is higher counts)."""
+    import pandas as pd
+    from services import prices as prices_svc
+    from services.pipeline import get_company
+    html_block('<div class="section">Stop losses</div>')
+    held = portfolio.current_holdings(user["id"])
+    if not held:
+        st.caption("No holdings yet. Stop losses can be set once you have positions.")
+        return
+    stops = portfolio.get_stops(user["id"])
+    rows = []
+    for h in held:
+        key = (h["market"], h["ticker"])
+        try:
+            hist = prices_svc.history(*key)
+        except Exception:
+            hist = []
+        last = hist[-1][1] if hist else None
+        st_ = stops.get(key, {})
+        level = portfolio.stop_level(st_, hist) if st_ else None
+        rows.append({"Market": key[0], "Ticker": key[1],
+                     "Company": (get_company(*key, resolve=False) or {}).get("name_en", key[1]),
+                     "Shares": h["shares"], "Avg cost": h["avg_price"], "Last": last,
+                     "Stop price": st_.get("price"), "Trailing %": st_.get("trail"),
+                     "Stop now": level, "Distance": ((last / level - 1) * 100) if last and level else None})
+    df = pd.DataFrame(rows)
+    edited = st.data_editor(
+        df, hide_index=True, width="stretch", key="stops-ed",
+        disabled=["Market", "Ticker", "Company", "Shares", "Avg cost", "Last", "Stop now", "Distance"],
+        column_config={
+            "Shares": st.column_config.NumberColumn(format="%,.0f"),
+            "Avg cost": st.column_config.NumberColumn(format="%,.2f"), "Last": st.column_config.NumberColumn(format="%,.2f"),
+            "Stop price": st.column_config.NumberColumn(format="%,.2f", min_value=0.0,
+                                                        help="Alert when the closing price is at or below this"),
+            "Trailing %": st.column_config.NumberColumn(format="%.1f%%", min_value=0.0, max_value=90.0,
+                                                        help="Alert when the price falls this % below its highest close "
+                                                             "since you set it. With both, the higher stop counts."),
+            "Stop now": st.column_config.NumberColumn(format="%,.2f", help="The stop that applies today"),
+            "Distance": st.column_config.NumberColumn(format="%+.1f%%", help="How far the last price is above the stop")})
+    c1, c2, c3 = st.columns([1, 1.4, 2.4], vertical_alignment="bottom")
+    if c1.button("Save stops", type="primary", key="stops-save"):
+        n = 0
+        for _, r in edited.iterrows():
+            price = r["Stop price"] if pd.notna(r["Stop price"]) and r["Stop price"] else None
+            trail = r["Trailing %"] if pd.notna(r["Trailing %"]) and r["Trailing %"] else None
+            old = stops.get((r["Market"], r["Ticker"]), {})
+            if (price, trail) != (old.get("price"), old.get("trail")):
+                portfolio.set_stop(user["id"], r["Market"], r["Ticker"], price, trail)
+                n += 1
+        st.toast(f"Saved {n} change{'s' if n != 1 else ''}.")
+        st.rerun()
+    pct = c2.number_input("Or set every stop at % below cost", min_value=1.0, max_value=80.0, value=15.0, step=1.0,
+                          key="stops-pct")
+    if c3.button(f"Set all stops {pct:g}% below average cost", key="stops-all"):
+        for h in held:
+            if h["avg_price"]:
+                portfolio.set_stop(user["id"], h["market"], h["ticker"], round(h["avg_price"] * (1 - pct / 100), 4),
+                                   stops.get((h["market"], h["ticker"]), {}).get("trail"))
+        st.rerun()
+    st.caption("Checked with every background run against the last closing price. You get one Telegram (or email) "
+               "alert when a stop is hit, and another only if the price recovers and falls through it again. Nothing "
+               "is sold for you. Clear a cell and save to remove a stop.")
+
+
 def alerts_tab(user: dict) -> None:
+    stops_section(user)
+    html_block('<div class="section">Price alerts</div>')
     st.caption("Sent to Telegram at the next check (about every 10 minutes). Price above / below alerts fire once, "
                "then switch off; daily-move alerts can fire once a day per stock.")
     wl = watch.get_watchlist(user["id"])

@@ -156,16 +156,24 @@ def page() -> None:
             company_headlines(user, *chosen)
             return
         from . import newsfeed
-        views = {"All": ["Company news", "Investor pages", "IR emails", "Defence", "Tel Aviv (TV10)"],
-                 "My companies": ["Company news"], "IR": ["Investor pages", "IR emails"], "Defence": ["Defence"],
-                 "Israel": ["Tel Aviv (TV10)"]}
+        views = {"All": ["Company news", "Investor pages", "IR emails", "Defence", "Tel Aviv (TV10)", "My websites"],
+                 "My companies": ["Company news"], "Smaller & non-US": ["Company news", "Press releases",
+                                                                       "Investor pages", "IR emails", "Defence",
+                                                                       "Tel Aviv (TV10)"],
+                 "IR": ["Investor pages", "IR emails"], "Defence": ["Defence", "My websites"], "Israel": ["Tel Aviv (TV10)"]}
         feed = st.segmented_control("Headlines", list(views), default="All", key="today-news-kind",
                                     label_visibility="collapsed") or "All"
         with st.spinner("Loading headlines"):
             items = newsfeed.collect(user, views[feed], pairs, per_company=4)
         items = newsfeed.dedupe(items)
+        if feed == "Smaller & non-US":
+            items = [i for i in items if i.get("smaller")]
+        if feed == "Defence":                     # your defence sites, not your tech or IPO ones
+            items = [i for i in items if i["kind"] == "Defence" or i.get("sector") in
+                     ("Defence", "Drones & unmanned", "Aerospace", "Space")]
         if feed == "All":                      # keep the mix: no single source takes the whole list
-            caps = {"Company news": 8, "Investor pages": 4, "IR emails": 4, "Defence": 5, "Tel Aviv (TV10)": 4}
+            caps = {"Company news": 8, "Investor pages": 4, "IR emails": 4, "Defence": 4, "Tel Aviv (TV10)": 3,
+                    "My websites": 5}
             used, mixed = {}, []
             for i in items:
                 if used.get(i["kind"], 0) < caps.get(i["kind"], 4):

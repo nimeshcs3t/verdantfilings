@@ -6,7 +6,7 @@ import streamlit as st
 
 from core import nav
 from core.db import as_utc
-from core.ui import esc, html_block, page_header, relative_time
+from core.ui import co_link, esc, html_block, page_header, relative_time
 from services import screener as scr, us_screener, watch
 from services.classify import CATEGORIES
 from sources import get_source, visible_sources
@@ -53,7 +53,8 @@ def announcements(user: dict) -> None:
         orig = (f'<div class="fl-orig ko">{esc(r["title_local"])}</div>'
                 if r.get("title_local") and r.get("title_en") and r["title_local"] != r["title_en"] else "")
         html_block(f'<div class="fl-row"><div class="fl-date">{r["filed_date"]:%d %b}</div><div><div class="fl-co">'
-                   f'{esc(r["company"] or r["ticker"] or "")}<span class="fl-tk">{esc(r["ticker"] or "")}</span>'
+                   + (co_link(r["market"], r["ticker"], r["company"] or r["ticker"]) if r["ticker"] else esc(r["company"] or ""))
+                   + f'<span class="fl-tk">{esc(r["ticker"] or "")}</span>'
                    f'<span class="fl-tk">{esc(country)}</span>'
                    + ('<span class="fl-mark keep">Following</span>' if is_following else "")
                    + f'</div><div class="fl-title">{esc(r["title_en"] or r["title_local"])}'

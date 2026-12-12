@@ -166,6 +166,7 @@ def _collect(user: dict, kinds: list[str], cos: dict, per_company: int) -> tuple
                 items.append({"title": p["title"], "link": p["link"], "source": p["source"], "published": p["published"],
                               "kind": "Substack", "company": hit,
                               "market": next((m for (m, t) in cos if t == hit), "")})
+    items = [i for i in items if not news.is_page(i)]          # quote and statistics pages aren't news
     return tag(items, user), complete
 
 

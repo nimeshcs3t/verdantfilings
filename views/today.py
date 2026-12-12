@@ -197,6 +197,8 @@ def page() -> None:
 
 
 def _dedupe(items: list[dict]) -> list[dict]:
+    from services.news import is_page
+    items = [i for i in items if not is_page(i)]          # quote and statistics pages aren't news
     seen, merged = set(), []
     undated = datetime.now(timezone.utc)          # TV10's section page gives no dates: treat as fresh
     for i in sorted(items, key=lambda n: (n.get("published") or undated).timestamp(), reverse=True):

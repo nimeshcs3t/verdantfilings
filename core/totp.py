@@ -45,7 +45,7 @@ def verify(secret: str, code: str, last_step: int | None = None, at: float | Non
     return None
 
 
-def uri(secret: str, account: str, issuer: str = "Verdant Filings") -> str:
+def uri(secret: str, account: str, issuer: str = "Verdant Terminal") -> str:
     return (f"otpauth://totp/{quote(issuer)}:{quote(account)}?secret={secret}&issuer={quote(issuer)}"
             f"&algorithm=SHA1&digits={DIGITS}&period={STEP}")
 

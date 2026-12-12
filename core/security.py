@@ -110,7 +110,7 @@ def check_new_device(user: dict, ip: str | None, device: str | None) -> bool:
     record("new_device", user["id"], user["username"], device, ip, device)
     try:
         from services import deliver
-        deliver.send(user["id"], "New sign-in to Verdant Filings",
+        deliver.send(user["id"], "New sign-in to Verdant Terminal",
                      f"<b>New sign-in to your account</b>\n{device}" + (f", from {ip}" if ip else "")
                      + f"\n{utcnow():%d %b %Y %H:%M} UTC\n\nIf this wasn't you, change your password now and use "
                      "<b>Sign out on all devices</b> on the Account page.", kind="security")

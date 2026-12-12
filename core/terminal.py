@@ -234,7 +234,7 @@ def find_company(text: str) -> tuple[str, str] | None:
     return next((r for r in rows if r in mine), rows[0])
 
 
-@st.cache_data(ttl=60, show_spinner=False)
+@st.cache_data(ttl=60, show_spinner=False, max_entries=300)
 def _status(user_id: int) -> dict:
     out = {"last_run": None, "today": 0, "companies": 0}
     try:

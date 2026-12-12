@@ -20,7 +20,9 @@ def get_secret(key: str, default=None):
 
 
 def app_name() -> str:
-    return get_secret("APP_NAME", "Verdant Terminal")
+    name = str(get_secret("APP_NAME", "") or "").strip()
+    # an old APP_NAME secret from before the rename doesn't bring the old name back
+    return "Verdant Terminal" if not name or name.lower() == "verdant filings" else name
 
 
 def direct_fetch() -> bool:

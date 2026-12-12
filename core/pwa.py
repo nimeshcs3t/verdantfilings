@@ -16,7 +16,7 @@ _JS = """
       ['meta', {name: 'mobile-web-app-capable', content: 'yes'}],
       ['meta', {name: 'apple-mobile-web-app-capable', content: 'yes'}],
       ['meta', {name: 'apple-mobile-web-app-status-bar-style', content: 'default'}],
-      ['meta', {name: 'apple-mobile-web-app-title', content: 'Verdant'}]
+      ['meta', {name: 'apple-mobile-web-app-title', content: 'Verdant Terminal'}]
     ];
     tags.forEach(function (t) {
       var el = doc.createElement(t[0]);

@@ -189,6 +189,9 @@ div[class*="st-key-flag-"] {{ margin:-6px 0 2px; }}
 .ev-row {{ padding:8px 0; border-top:1px solid var(--rule); font-size:.9rem; color:var(--ink); }}
 .ev-row b {{ color:var(--pine); margin-right:8px; font-variant-numeric:tabular-nums; }}
 .ev-row span {{ color:var(--muted); }}
+.ev-row a {{ color:var(--ink); text-decoration:none; }}
+.ev-row a:hover {{ text-decoration:underline; }}
+.ev-row a.ev-co {{ color:var(--muted); }}
 .fin-grid {{ display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:12px; margin:6px 0 10px; }}
 .fin {{ border:1px solid var(--rule); border-radius:8px; padding:10px 12px 6px; }}
 .fin-head {{ display:flex; justify-content:space-between; font-size:.85rem; color:var(--muted); margin-bottom:4px; }}
@@ -735,7 +738,7 @@ def relative_time(dt: datetime | None) -> str:
     return short_date(as_utc(dt).astimezone(ZoneInfo("Asia/Seoul")).date())
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=900, show_spinner=False, max_entries=300)
 def _logo_urls() -> dict:
     try:
         from services.logos import all_logos

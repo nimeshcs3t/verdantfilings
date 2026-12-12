@@ -274,10 +274,10 @@ def request_reset(identifier: str) -> None:
     app = (get_secret("APP_URL") or "").rstrip("/")
     link = f"{app}/?reset={token}"
     from services import deliver, emailer
-    body = (f"<b>Reset your Verdant Filings password</b>\n\nSomeone (hopefully you) asked to reset the password for "
+    body = (f"<b>Reset your Verdant Terminal password</b>\n\nSomeone (hopefully you) asked to reset the password for "
             f"<b>{user['username']}</b>.\n\n<a href=\"{link}\">Choose a new password</a>\n\nThe link works once and "
             f"expires in {RESET_MINUTES} minutes. If you didn't ask for this, ignore this email; your password stays the same.")
-    emailer.send(address, "Reset your Verdant Filings password", deliver.telegram_to_html(body))
+    emailer.send(address, "Reset your Verdant Terminal password", deliver.telegram_to_html(body))
     record("reset_requested", user["id"], user["username"], "link emailed")
 
 
@@ -311,7 +311,7 @@ def complete_reset(token: str, new: str) -> str | None:
     record("password_reset", user_id, user["username"])
     try:
         from services import deliver
-        deliver.send(user_id, "Your password was changed", "<b>Your Verdant Filings password was just reset</b> using an "
+        deliver.send(user_id, "Your password was changed", "<b>Your Verdant Terminal password was just reset</b> using an "
                      "email link. All devices were signed out. If this wasn't you, contact the admin now.", kind="security")
     except Exception:
         pass

@@ -113,6 +113,17 @@ def refresh_sites(limit: int = 25) -> int:
     return done
 
 
+def websites(pairs) -> dict:
+    """{(market, ticker): url} for many companies in one query."""
+    pairs = set(pairs)
+    if not pairs:
+        return {}
+    with get_engine().connect() as conn:
+        rows = conn.execute(select(company_sites.c.market, company_sites.c.ticker, company_sites.c.url)
+                            .where(company_sites.c.ticker.in_({t for _, t in pairs}))).all()
+    return {(m, t): u for m, t, u in rows if (m, t) in pairs}
+
+
 def website(market: str, ticker: str) -> str | None:
     with get_engine().connect() as conn:
         return conn.execute(select(company_sites.c.url).where(company_sites.c.market == market,

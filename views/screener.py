@@ -73,7 +73,7 @@ def announcements(user: dict) -> None:
 
 
 # ---- my companies -----------------------------------------------------------------------------------------------------
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False, max_entries=300)
 def _my_rows(user_id: int, signature: str) -> list[dict]:
     return scr.my_companies(user_id)
 
@@ -130,7 +130,7 @@ def my_companies(user: dict) -> None:
 
 
 # ---- US market --------------------------------------------------------------------------------------------------------
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False, max_entries=300)
 def _us_rows(version: str) -> list[dict]:
     """Cached per data version (last price and figure update), so a new load shows at once."""
     return us_screener.rows()

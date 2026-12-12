@@ -297,12 +297,21 @@ def price_sensitive_uids(uids: list[str]) -> set[str]:
             filing_flags.c.uid.in_(uids), filing_flags.c.price_sensitive == True)).scalars())  # noqa: E712
 
 
+LIST_COLUMNS = [c for c in filings.c if c.name != "body_en"]   # lists leave out the long translated text
+
+
+def filing_body(uid: str) -> str:
+    """The machine translation of a filing's opening section (lists don't load it; see LIST_COLUMNS)."""
+    with get_engine().connect() as conn:
+        return conn.execute(select(filings.c.body_en).where(filings.c.uid == uid)).scalar() or ""
+
+
 def filings_for(pairs: list[tuple[str, str]], since: date, limit: int = 300) -> list[dict]:
     if not pairs:
         return []
     cond = or_(*[and_(filings.c.market == m, filings.c.ticker == t) for m, t in pairs])
     with get_engine().connect() as conn:
-        rows = [dict(r) for r in conn.execute(select(filings).where(cond, filings.c.filed_date >= since)
+        rows = [dict(r) for r in conn.execute(select(*LIST_COLUMNS).where(cond, filings.c.filed_date >= since)
                 .order_by(filings.c.filed_date.desc(), filings.c.uid.desc()).limit(limit)).mappings().all()]
     flagged = price_sensitive_uids([r["uid"] for r in rows])
     for r in rows:

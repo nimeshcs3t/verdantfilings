@@ -82,7 +82,7 @@ def page() -> None:
         f'{esc(e["company_name"])} <span>{"estimate" if e.get("estimate") else "announced"}</span></div>' for e in soon[:40]))
 
 
-@st.cache_data(ttl=6 * 3600, show_spinner=False)
+@st.cache_data(ttl=6 * 3600, show_spinner=False, max_entries=300)
 def _earnings(pairs: tuple, days: int) -> list[dict]:
     from services import consensus
     return consensus.calendar(list(pairs), days)

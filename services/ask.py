@@ -29,6 +29,9 @@ def answer(question: str, filing: dict) -> str:
     question = " ".join((question or "").split())[:500]
     if not question:
         return "Type a question first."
+    if "body_en" not in filing:                 # lists don't carry the long text; fetch it for the question
+        from .pipeline import filing_body
+        filing = {**filing, "body_en": filing_body(filing["uid"])}
     prompt = PROMPT.format(company=filing.get("company_name", ""), title=filing.get("title_en", ""),
                            title_local=filing.get("title_local", ""), summary=filing.get("summary_en") or "",
                            body=(filing.get("body_en") or "")[:12000], question=question)

@@ -17,7 +17,11 @@ def page() -> None:
     from .filings import _pairs
     seed_sites(user)
     cos = _pairs(user["id"], ["watchlist", "portfolio", "ideas"])
-    kinds = st.pills("Sources", newsfeed.KINDS, selection_mode="multi",
+    top_l, top_r = st.columns([5, 1], vertical_alignment="bottom")
+    with top_r.popover("Add a website", icon=":material/add_link:", width="stretch"):
+        add_site_form(user, "site-add-top")
+        st.caption("Change sectors or remove sites under My news websites at the bottom of this page.")
+    kinds = top_l.pills("Sources", newsfeed.KINDS, selection_mode="multi",
                      default=["Company news", "Press releases", "Investor pages", "IR emails", "Defence", "Tel Aviv (TV10)",
                               "My websites"],
                      key="nf-kinds") or newsfeed.KINDS
@@ -106,13 +110,28 @@ def seed_sites(user: dict) -> None:
 
 def sites_setup(user: dict) -> None:
     """Add any news website: its feed is found automatically, or its news page is read like an investor page."""
-    from services import irwatch
     from services import settings as settings_svc
     sites = list(settings_svc.get(user["id"]).get("news_sites") or [])
     st.caption("Add news sites you read, for example a trade magazine or a country's business news. Paste the page "
                "that lists the articles (or its RSS feed). Their articles appear above as 'My websites', with the "
                "sector you choose.")
-    with st.form("site-add", border=False, clear_on_submit=True):
+    add_site_form(user, "site-add")
+    sites = list(settings_svc.get(user["id"]).get("news_sites") or [])
+    for n, site in enumerate(sites):
+        c1, c2, c3 = st.columns([4, 1.4, 0.8], vertical_alignment="center")
+        c1.markdown(f"[{site.get('name') or site['url']}]({site['url']})")
+        c2.caption(site.get("sector") or "")
+        if c3.button("Remove", key=f"site-rm-{n}"):
+            settings_svc.save(user["id"], news_sites=[s_ for s_ in sites if s_["url"] != site["url"]])
+            st.rerun()
+
+
+def add_site_form(user: dict, key: str) -> None:
+    """Paste a news site or feed; it's checked for articles, then added to My websites."""
+    from services import irwatch
+    from services import settings as settings_svc
+    sites = list(settings_svc.get(user["id"]).get("news_sites") or [])
+    with st.form(key, border=False, clear_on_submit=True):
         c1, c2, c3, c4 = st.columns([2.6, 1.4, 1.2, 0.8], vertical_alignment="bottom")
         url = c1.text_input("Website or feed", placeholder="https://www.defensenews.com/")
         name = c2.text_input("Name", placeholder="Defense News")
@@ -134,17 +153,8 @@ def sites_setup(user: dict) -> None:
                 sites.append({"url": u, "name": name.strip() or urlparse(u).netloc.removeprefix("www."),
                               "sector": sector})
                 settings_svc.save(user["id"], news_sites=sites[:80])
-                st.cache_data.clear()
-                st.success(f"Added: {len(found)} articles found.")
+                st.toast(f"Added {sites[-1]['name']}: {len(found)} articles found.")
                 st.rerun()
-    for n, site in enumerate(sites):
-        c1, c2, c3 = st.columns([4, 1.4, 0.8], vertical_alignment="center")
-        c1.markdown(f"[{site.get('name') or site['url']}]({site['url']})")
-        c2.caption(site.get("sector") or "")
-        if c3.button("Remove", key=f"site-rm-{n}"):
-            settings_svc.save(user["id"], news_sites=[s_ for s_ in sites if s_["url"] != site["url"]])
-            st.cache_data.clear()
-            st.rerun()
 
 
 def ir_setup(user: dict, cos: dict) -> None:

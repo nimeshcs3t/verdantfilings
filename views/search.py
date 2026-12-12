@@ -48,12 +48,19 @@ def page() -> None:
     else:
         html_block('<div class="empty">No filings match. Try fewer words or a longer period.</div>')
     several = len({r["market"] for r in rows}) > 1
-    hist = histories([(r["market"], r["ticker"]) for r in rows[:60]])
-    for r in rows[:150]:
+    # each filing row carries its own buttons and forms, so show 40 at a time (150 at once made this page heavy)
+    if st.session_state.get("s-last") != (text, country, period):     # a new search starts at 40 again
+        st.session_state["s-last"], st.session_state["s-shown"] = (text, country, period), 40
+    shown = st.session_state.get("s-shown", 40)
+    hist = histories([(r["market"], r["ticker"]) for r in rows[:shown]])
+    for r in rows[:shown]:
         render_filing(r, key="s", country=get_source(r["market"]).country if several and get_source(r["market"]) else "",
                       hist=hist.get((r["market"], r["ticker"])), stars=stars)
-    if len(rows) > 150:
-        st.caption("Showing the first 150 here. The CSV has them all.")
+    if len(rows) > shown:
+        if st.button(f"Show 40 more ({len(rows) - shown} left)", key="s-more", icon=":material/expand_more:"):
+            st.session_state["s-shown"] = shown + 40
+            st.rerun()
+        st.caption("The CSV has them all.")
 
 
 ASK_PERIODS = {"Last 7 days": 7, "Last 30 days": 30, "Last 90 days": 90, "Last year": 365}
@@ -107,7 +114,7 @@ def ask_box(user: dict) -> None:
 
 
 
-@st.cache_data(ttl=600, show_spinner=False)
+@st.cache_data(ttl=600, show_spinner=False, max_entries=300)
 def _company_hits(q: str, markets: tuple) -> list[tuple[str, str, str, str]]:
     from services.pipeline import search_companies
     from sources import get_source

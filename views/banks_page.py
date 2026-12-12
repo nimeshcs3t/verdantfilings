@@ -7,7 +7,7 @@ from core.ui import esc, html_block, page_header
 from services import research
 
 
-@st.cache_data(ttl=6 * 3600, show_spinner=False)
+@st.cache_data(ttl=6 * 3600, show_spinner=False, max_entries=300)
 def _latest() -> dict:
     return research.all_latest()
 

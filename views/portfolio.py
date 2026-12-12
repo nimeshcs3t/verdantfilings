@@ -23,7 +23,7 @@ OTHER_LABEL = "Other (any Yahoo Finance symbol)"
 MASK = "•••••"
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False, max_entries=300)
 def long_history(market: str, ticker: str) -> list:
     return portfolio.price_history(market, ticker, YEARS)
 
@@ -36,12 +36,12 @@ def _shares(v: float) -> str:
     return MASK if _hidden() else f"{v:,.4g}"
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False, max_entries=300)
 def fx_history(currency: str) -> list:
     return prices.fx_history(currency, YEARS)
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False, max_entries=300)
 def bench_history(symbol: str) -> list:
     return prices.symbol_history(symbol, YEARS)
 
@@ -160,7 +160,7 @@ def build(txs: list[dict], base: str, bench_symbol: str | None, cash_moves: list
             "realized": realized, "today_change": today_change, "convert": convert}
 
 
-@st.cache_data(ttl=600, show_spinner=False)
+@st.cache_data(ttl=600, show_spinner=False, max_entries=300)
 def quick_summary(uid: int, base: str, signature: str) -> dict | None:
     """Portfolio value and today's move for the Today page header (cached for 10 minutes or until trades change)."""
     txs = portfolio.list_transactions(uid)

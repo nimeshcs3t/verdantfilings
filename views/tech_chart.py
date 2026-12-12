@@ -13,7 +13,7 @@ from services import technicals
 RANGES = {"3M": 92, "6M": 183, "1Y": 366, "2Y": 732}
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False, max_entries=300)
 def _bars(market: str, ticker: str) -> list[dict]:
     return technicals.with_indicators(technicals.ohlcv(market, ticker, "2y"))
 

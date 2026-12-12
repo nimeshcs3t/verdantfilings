@@ -34,15 +34,25 @@ MAX_NEW = 15                 # per check: a site redesign shouldn't flood the fe
 MAX_SEEN = 800
 
 
+_CACHE: dict = {}          # the watched-pages list, read once every 30 seconds instead of on every lookup
+
+
 def _all() -> dict:
+    import time
+    hit = _CACHE.get(KEY)
+    if hit and time.time() - hit[0] < 30:
+        return hit[1]
     try:
-        return json.loads(get_state(KEY) or "{}")
+        data = json.loads(get_state(KEY) or "{}")
     except ValueError:
-        return {}
+        data = {}
+    _CACHE[KEY] = (time.time(), data)
+    return data
 
 
 def _save(data: dict) -> None:
     set_state(KEY, json.dumps(data))
+    _CACHE.pop(KEY, None)
 
 
 def watched() -> dict:
@@ -381,11 +391,21 @@ def find_newsroom(site: str, not_this: str | None = None) -> str | None:
     return best if best_n >= 3 else None
 
 
-def linkedin(market: str, ticker: str) -> str | None:
+def linkedin_all() -> dict:
+    import time
+    hit = _CACHE.get("linkedin")
+    if hit and time.time() - hit[0] < 30:
+        return hit[1]
     try:
-        return (json.loads(get_state("linkedin") or "{}")).get(f"{market}:{ticker}")
+        data = json.loads(get_state("linkedin") or "{}")
     except ValueError:
-        return None
+        data = {}
+    _CACHE["linkedin"] = (time.time(), data)
+    return data
+
+
+def linkedin(market: str, ticker: str) -> str | None:
+    return linkedin_all().get(f"{market}:{ticker}")
 
 
 def set_linkedin(market: str, ticker: str, url: str | None) -> None:
@@ -398,6 +418,7 @@ def set_linkedin(market: str, ticker: str, url: str | None) -> None:
     else:
         data.pop(f"{market}:{ticker}", None)
     set_state("linkedin", json.dumps(data))
+    _CACHE.pop("linkedin", None)
 
 
 def wikidata_linkedin(name: str) -> str | None:

@@ -11,7 +11,7 @@ from services import substack
 PERIODS = {"Last 7 days": 7, "Last 30 days": 30, "Last 90 days": 90}
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False, max_entries=300)
 def _posts(newsletters: tuple, days: int) -> list[dict]:
     return substack.all_posts(list(newsletters), days)
 

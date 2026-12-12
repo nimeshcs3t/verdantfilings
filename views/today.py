@@ -5,9 +5,8 @@ import streamlit as st
 
 from core.config import direct_fetch
 from core.db import as_utc
-from core.ui import chip_html, esc, html_block, logo_html, long_date, page_header, relative_time
+from core.ui import chip_html, co_link, esc, html_block, logo_html, long_date, page_header, relative_time
 from services import events as events_svc, personal, portfolio as portfolio_svc, watch
-from services.classify import is_major
 from services.classify import ORDER, categorize, label
 from services.pipeline import filings_for, sync_company
 from sources import get_source
@@ -66,12 +65,15 @@ def page() -> None:
                     ("Your company hasn't filed yet today." if n == 1 else f"None of {yours} has filed yet today."))
     else:
         subtitle = f"{len(rows)} filings from {source_txt}, {period.lower()}."
-    page_header(long_date(today), subtitle)
-    from services.quotes import for_day
-    q_text, q_who, q_where = for_day(today)
-    html_block(f'<div class="quote"><div class="q">{esc(q_text)}</div>'
-               f'<div class="by">{esc(q_who)}{(", " + esc(q_where)) if q_where else ""}</div></div>')
-    dashboard(user, all_wl)
+    head, pf = st.columns([2.2, 1], gap="medium", vertical_alignment="top")
+    with head:
+        page_header(long_date(today), subtitle)
+        from services.quotes import for_day
+        q_text, q_who, q_where = for_day(today)
+        html_block(f'<div class="quote"><div class="q">{esc(q_text)}</div>'
+                   f'<div class="by">{esc(q_who)}{(", " + esc(q_where)) if q_where else ""}</div></div>')
+    with pf.container(key="today-pf"):
+        dashboard(user, all_wl)
 
     left, main, side = st.columns([1.2, 1.8, 0.9], gap="small")
     with left.container(key="today-left"):
@@ -143,8 +145,11 @@ def page() -> None:
         coming = events_svc.upcoming([(w["market"], w["ticker"]) for w in all_wl], days=30)
         if coming:
             html_block('<div class="section" style="margin-top:.2rem">Coming up</div>' + "".join(
-                f'<div class="ev-row"><b>{e["event_date"]:%d %b}</b>{esc(e["label"])} <span>{esc(e["company_name"])}</span></div>'
-                for e in coming[:8]))
+                f'<div class="ev-row"><b>{e["event_date"]:%d %b}</b>'
+                + (f'<a href="{esc(e["url"])}" target="_blank" rel="noopener noreferrer" title="Open the filing this date '
+                   f'comes from">{esc(e["label"])}</a>' if e.get("url") else esc(e["label"]))
+                + f' {co_link(e["market"], e["ticker"], e["company_name"] or e["ticker"], "co-link ev-co")}</div>'
+                for e in coming[:10]))
         html_block('<div class="section" style="margin-top:.2rem">Headlines</div>')
         from .filings import _pairs
         pairs = _pairs(user["id"], ["watchlist", "portfolio", "ideas"])
@@ -164,23 +169,29 @@ def page() -> None:
         feed = st.segmented_control("Headlines", list(views), default="All", key="today-news-kind",
                                     label_visibility="collapsed") or "All"
         with st.spinner("Loading headlines"):
-            items = newsfeed.collect(user, views[feed], pairs, per_company=4)
+            items = newsfeed.collect(user, views[feed], pairs, per_company=6)
         items = newsfeed.dedupe(items)
         if feed == "Smaller & non-US":
             items = [i for i in items if i.get("smaller")]
         if feed == "Defence":                     # your defence sites, not your tech or IPO ones
             items = [i for i in items if i["kind"] == "Defence" or i.get("sector") in
                      ("Defence", "Drones & unmanned", "Aerospace", "Space")]
-        if feed == "All":                      # keep the mix: no single source takes the whole list
-            caps = {"Company news": 8, "Investor pages": 4, "IR emails": 4, "Defence": 4, "Tel Aviv (TV10)": 3,
-                    "My websites": 5}
+        if feed == "All":                      # keep the mix: no single source takes the top of the list
+            caps = {"Company news": 30, "Investor pages": 12, "IR emails": 12, "Defence": 15, "Tel Aviv (TV10)": 8,
+                    "My websites": 25}
             used, mixed = {}, []
             for i in items:
-                if used.get(i["kind"], 0) < caps.get(i["kind"], 4):
+                if used.get(i["kind"], 0) < caps.get(i["kind"], 10):
                     used[i["kind"]] = used.get(i["kind"], 0) + 1
                     mixed.append(i)
             items = mixed
-        html_block(newsfeed.render(items, 18))
+        shown = st.session_state.get("today-news-n", 40)
+        html_block(newsfeed.render(items, shown))
+        if len(items) > shown:
+            if st.button(f"Show more ({len(items) - shown} left)", key="today-news-more", type="tertiary",
+                         icon=":material/expand_more:"):
+                st.session_state["today-news-n"] = shown + 40
+                st.rerun()
         st.caption("IR = new links on your companies' investor pages and emails from the IR inbox. Pick a company above "
                    "for everything about it, or open the News page for filters.")
 
@@ -312,38 +323,30 @@ def monitor(user: dict, wl: list[dict], rows: list[dict], period: str) -> None:
 
 
 def dashboard(user: dict, wl: list[dict]) -> None:
-    """Four tiles: portfolio, filings today, major filings today, and dates coming up this week."""
+    """Top right of Today: the portfolio tile and the Hide amounts switch."""
     from .portfolio import MASK, quick_summary
-    tiles = []
     txs = portfolio_svc.list_transactions(user["id"])
-    if txs:
-        uid = user["id"]
-        st.session_state["pf-hide"] = portfolio_svc.hide_amounts(uid)
-        st.toggle("Hide amounts", key="pf-hide", help="Hides portfolio amounts here and on the Portfolio page.",
-                  on_change=lambda: portfolio_svc.set_hide_amounts(uid, st.session_state["pf-hide"]))
-        base = portfolio_svc.home_currency(user["id"]) if st.session_state.get("pf-mode") == "Home currency" else "USD"
-        signature = f"{len(txs)}:{max(t['id'] for t in txs)}:{max(str(t['tx_date']) for t in txs)}"
-        s = quick_summary(user["id"], base, signature)
-        if s:
-            hidden = portfolio_svc.hide_amounts(user["id"])
-            value = f"{MASK} {base}" if hidden else f"{s['value']:,.0f} {base}"
-            pct = s["today_pct"]
-            move = "" if pct is None else f'<span class="mv {"up" if pct > 0 else "down" if pct < 0 else "flat"}">{pct * 100:+.2f}%</span>'
-            amount = "" if hidden or s["today"] is None else f" ({s['today']:+,.0f})"
-            week = s.get("week_pct")
-            wk = "" if week is None else f' · 1W <span class="mv {"up" if week > 0 else "down" if week < 0 else "flat"}">{week * 100:+.2f}%</span>'
-            tiles.append(("Portfolio", value, f"1D {move}{esc(amount)}{wk}"))
-    todays = filings_for([(w["market"], w["ticker"]) for w in wl], date.today())
-    major = [r for r in todays if is_major(r)]
-    companies = len({(r["market"], r["ticker"]) for r in todays})
-    tiles.append(("Filings today", f"{len(todays)}", f"from {companies} compan{'y' if companies == 1 else 'ies'}"))
-    tiles.append(("Major today", f"{len(major)}", esc(major[0]["company_name"] + ": " + major[0]["title_en"])[:60] if major else "results, deals, dividends..."))
-    soon = events_svc.upcoming([(w["market"], w["ticker"]) for w in wl], days=7)
-    nxt = f'{soon[0]["event_date"]:%d %b} {esc(soon[0]["ticker"])} {esc(soon[0]["label"])}' if soon else "nothing announced"
-    tiles.append(("Next 7 days", f"{len(soon)} date{'s' if len(soon) != 1 else ''}", nxt))
-    html_block('<div class="dash">' + "".join(
-        f'<div class="stat"><div class="k">{k}</div><div class="v">{esc(v)}</div><div class="sub">{sub}</div></div>'
-        for k, v, sub in tiles) + "</div>")
+    if not txs:
+        return
+    uid = user["id"]
+    base = portfolio_svc.home_currency(uid) if st.session_state.get("pf-mode") == "Home currency" else "USD"
+    signature = f"{len(txs)}:{max(t['id'] for t in txs)}:{max(str(t['tx_date']) for t in txs)}"
+    s = quick_summary(uid, base, signature)
+    if s:
+        hidden = portfolio_svc.hide_amounts(uid)
+        value = f"{MASK} {base}" if hidden else f"{s['value']:,.0f} {base}"
+        pct = s["today_pct"]
+        move = "" if pct is None else f'<span class="mv {"up" if pct > 0 else "down" if pct < 0 else "flat"}">{pct * 100:+.2f}%</span>'
+        amount = "" if hidden or s["today"] is None else f" ({s['today']:+,.0f})"
+        week = s.get("week_pct")
+        wk = "" if week is None else f' · 1W <span class="mv {"up" if week > 0 else "down" if week < 0 else "flat"}">{week * 100:+.2f}%</span>'
+        html_block(f'<div class="dash" style="grid-template-columns:1fr;margin:.35rem 0 .4rem">'
+                   f'<a class="stat" href="/portfolio" target="_self" style="text-decoration:none">'
+                   f'<div class="k">Portfolio</div><div class="v">{esc(value)}</div>'
+                   f'<div class="sub">1D {move}{esc(amount)}{wk}</div></a></div>')
+    st.session_state["pf-hide"] = portfolio_svc.hide_amounts(uid)
+    st.toggle("Hide amounts", key="pf-hide", help="Hides portfolio amounts here and on the Portfolio page.",
+              on_change=lambda: portfolio_svc.set_hide_amounts(uid, st.session_state["pf-hide"]))
 
 
 def category_css(keys: list[str]) -> str:

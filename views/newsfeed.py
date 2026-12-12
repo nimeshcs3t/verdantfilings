@@ -29,7 +29,7 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-@st.cache_data(ttl=600, show_spinner=False)
+@st.cache_data(ttl=600, show_spinner=False, max_entries=300)
 def ir_items(pairs: tuple, days: int = 60) -> list[dict]:
     """New investor-page links and IR emails stored as filings for these companies."""
     since = (_now() - timedelta(days=days)).date()
@@ -56,29 +56,84 @@ def ir_items(pairs: tuple, days: int = 60) -> list[dict]:
     return out
 
 
+def _parallel(fn, jobs: list[tuple], workers: int = 12, timeout: float | None = None) -> tuple[list, bool]:
+    """Run fn(*job) for every job at once; results in job order. Jobs still running after `timeout` seconds are left
+    to finish in the background (their results land in the cache for the next page load) and skipped this time."""
+    from concurrent.futures import ThreadPoolExecutor, wait
+    if not jobs:
+        return [], False
+    pool = ThreadPoolExecutor(max_workers=min(workers, len(jobs)))
+    futs = [pool.submit(fn, *j) for j in jobs]
+    done, pending = wait(futs, timeout=timeout)
+    pool.shutdown(wait=False)
+    return [f.result() if f in done and not f.exception() else [] for f in futs], bool(pending)
+
+
+_RESULTS: dict = {}            # finished streams, kept 5 minutes: moving between pages doesn't refetch everything
+FRESH_SECONDS = 300
+
+
 def collect(user: dict, kinds: list[str], cos: dict, per_company: int = 8) -> list[dict]:
     """cos: {(market, ticker): name}. Returns items tagged with kind and company."""
+    import copy
+    import time
+    from services import settings as settings_svc
+    prefs = settings_svc.get(user["id"])
+    key = (user["id"], tuple(sorted(kinds)), tuple(sorted(cos.items())), per_company,
+           repr(prefs.get("news_sites")), repr(prefs.get("substack_feeds")))
+    hit = _RESULTS.get(key)
+    if hit and time.time() - hit[0] < FRESH_SECONDS:
+        return copy.deepcopy(hit[1])
+    items, complete = _collect(user, kinds, cos, per_company)
+    if complete:
+        if len(_RESULTS) > 40:
+            _RESULTS.clear()
+        _RESULTS[key] = (time.time(), copy.deepcopy(items))
+    return items
+
+
+def _collect(user: dict, kinds: list[str], cos: dict, per_company: int) -> tuple[list[dict], bool]:
+    complete = True
     from services.pipeline import get_company
     from .components import cached_defence_news, cached_english_news, cached_local_news, cached_tv10
     items = []
     if "Company news" in kinds or "Press releases" in kinds:
         from services.news import short_name
-        for (m, t), name in list(cos.items())[:30]:
+        n = max(per_company, 12) if "Press releases" in kinds else per_company
+        pairs = list(cos.items())[:60]
+
+        def _news(name, t, m):
+            try:
+                return cached_english_news(name, t, n, m)
+            except Exception:
+                return []
+        got, late = _parallel(_news, [(name, t, m) for (m, t), name in pairs], timeout=15)
+        complete &= not late
+        for ((m, t), name), news_items in zip(pairs, got):
             short = short_name(name).lower()
-            for i in cached_english_news(name, t, max(per_company, 12) if "Press releases" in kinds else per_company, m):
+            for i in news_items:
                 src = (i.get("source") or "")
                 own = bool(WIRES.search(src) or WIRES.search(i.get("link") or "") or (short and short in src.lower()))
                 kind = "Press releases" if own else "Company news"
                 if kind in kinds:
                     items.append({**i, "kind": kind, "company": t, "market": m})
     if "Local news" in kinds:
-        for (m, t), name in list(cos.items())[:12]:
+        jobs = []
+        for (m, t), name in list(cos.items())[:30]:
             comp = get_company(m, t, resolve=False) or {}
             local = comp.get("name_local")
-            if m in ("US", "OT") or not local or local == name:
-                continue
-            for i in cached_local_news(m, local, 6):
-                items.append({**i, "kind": "Local news", "company": t, "market": m})
+            if m not in ("US", "OT") and local and local != name:
+                jobs.append((m, t, local))
+
+        def _local(m, t, local):
+            try:
+                return [{**i, "kind": "Local news", "company": t, "market": m} for i in cached_local_news(m, local, 6)]
+            except Exception:
+                return []
+        got, late = _parallel(_local, jobs, timeout=15)
+        for g in got:
+            items += g
+        complete &= not late
     if "Investor pages" in kinds or "IR emails" in kinds:
         items += [i for i in ir_items(tuple(cos)) if i["kind"] in kinds]
         if "IR emails" in kinds:
@@ -91,12 +146,13 @@ def collect(user: dict, kinds: list[str], cos: dict, per_company: int = 8) -> li
         for i in cached_tv10():
             items.append({**i, "kind": "Tel Aviv (TV10)", "company": ""})
     if "My websites" in kinds:
-        from concurrent.futures import ThreadPoolExecutor
         from services import settings as settings_svc
         sites = settings_svc.get(user["id"]).get("news_sites") or []
-        with ThreadPoolExecutor(max_workers=8) as pool:        # 30 sites at once, each cached for 30 minutes
-            for got in pool.map(lambda s_: _site_safe(s_), sites):
-                items += got
+        # all sites at once, each cached 30 minutes; a slow site shows up on the next load instead of holding this one
+        got, late = _parallel(_site_safe, [(s_,) for s_ in sites], workers=16, timeout=10)
+        for g in got:
+            items += g
+        complete &= not late
     if "Substack" in kinds:
         from services import settings as settings_svc
         from services import substack
@@ -110,10 +166,10 @@ def collect(user: dict, kinds: list[str], cos: dict, per_company: int = 8) -> li
                 items.append({"title": p["title"], "link": p["link"], "source": p["source"], "published": p["published"],
                               "kind": "Substack", "company": hit,
                               "market": next((m for (m, t) in cos if t == hit), "")})
-    return tag(items, user)
+    return tag(items, user), complete
 
 
-@st.cache_data(ttl=12 * 3600, show_spinner=False)
+@st.cache_data(ttl=12 * 3600, show_spinner=False, max_entries=300)
 def mcap_usd(market: str, ticker: str) -> float | None:
     """Market value in US dollars from shares outstanding and the last close, where both are known."""
     from sqlalchemy import select as _sel
@@ -151,6 +207,9 @@ def tag(items: list[dict], user: dict) -> list[dict]:
         sectors = groups.assignments(user["id"])
     except Exception:
         sectors = {}
+    # look up each company's sector and size once, all at once (each is cached for hours)
+    keys = sorted({(i.get("market") or "", i.get("company") or "") for i in items if i.get("company")})
+    _parallel(lambda m, t: (_auto_sector(m, t), is_smaller(m, t)), keys, timeout=20)
     for i in items:
         if not i.get("sector"):
             key = (i.get("market") or "", i.get("company") or "")
@@ -164,7 +223,7 @@ def tag(items: list[dict], user: dict) -> list[dict]:
     return items
 
 
-@st.cache_data(ttl=24 * 3600, show_spinner=False)
+@st.cache_data(ttl=24 * 3600, show_spinner=False, max_entries=300)
 def _auto_sector(market: str, ticker: str) -> str | None:
     from services.consensus import sector
     try:
@@ -180,7 +239,7 @@ def _site_safe(site: dict) -> list[dict]:
         return []
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False, max_entries=300)
 def site_items(url: str, name: str, sector: str) -> list[dict]:
     """A news website the member added: its feed, or its news page read like an investor page."""
     from services import irwatch

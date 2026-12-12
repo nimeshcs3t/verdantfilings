@@ -13,20 +13,20 @@ from services import groups, ideas as svc, journal
 UP, DOWN = "#33D17A", "#FF5A4E"
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False, max_entries=300)
 def _metrics(market: str, ticker: str) -> dict:
     out = svc.metrics(market, ticker)
     out["insiders"] = svc.insider_net(market, ticker)
     return out
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False, max_entries=300)
+@st.cache_data(ttl=3600, show_spinner=False, max_entries=300)
 def _since(market: str, ticker: str, day) -> tuple:
     return svc.since_added(market, ticker, day)
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False, max_entries=300)
 def _next_reports(pairs: tuple[tuple[str, str], ...]) -> dict:
     return svc.next_reports(list(pairs))
 

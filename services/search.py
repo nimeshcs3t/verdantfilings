@@ -10,12 +10,12 @@ from sqlalchemy import or_, select
 from core.db import filings, get_engine
 
 from .classify import categorize, label
-from .pipeline import price_sensitive_uids
+from .pipeline import LIST_COLUMNS, price_sensitive_uids
 
 
 def search(text: str = "", market: str | None = None, since: date | None = None,
            uids: set[str] | None = None, limit: int = 300) -> list[dict]:
-    query = select(filings)
+    query = select(*LIST_COLUMNS)
     words = [w for w in (text or "").split() if w][:6]
     for w in words:
         like = f"%{w}%"

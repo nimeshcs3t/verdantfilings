@@ -16,7 +16,7 @@ from services.pipeline import enrich_filing, get_company, is_queued, listings_re
 from sources import configured_sources, get_source, visible_sources
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, show_spinner=False, max_entries=300)
 def price_history(market: str, ticker: str) -> list:
     try:
         return prices.history(market, ticker)
@@ -26,10 +26,10 @@ def price_history(market: str, ticker: str) -> list:
 
 def histories(pairs: list[tuple[str, str]]) -> dict[tuple[str, str], list]:
     """Price histories for several companies at once (in parallel, cached for an hour)."""
-    pairs = list(dict.fromkeys(pairs))[:40]
+    pairs = list(dict.fromkeys(pairs))[:250]       # every company you follow (it stopped at 40 before)
     if not pairs:
         return {}
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=12) as pool:
         return dict(zip(pairs, pool.map(lambda p: price_history(*p), pairs)))
 
 
@@ -63,7 +63,7 @@ def _render_filing(f: dict, key: str, show_company: bool, link_company: bool, co
                 filing_note_form(user["id"], f, key, n_notes)
         with st.expander("Overview and translation" if f.get("title_local") and f.get("title_local") != f.get("title_en") else "Overview"):
             if f.get("summary_en"):
-                _show_enriched(f)
+                _show_enriched(f, key)
                 _ask_box(f, key)
             elif not direct_fetch() and is_queued(f["uid"]):
                 st.caption("The overview is being prepared. It usually takes a few minutes; reload the page then.")
@@ -74,7 +74,7 @@ def _render_filing(f: dict, key: str, show_company: bool, link_company: bool, co
                     github.trigger_sync()
                     st.success("Requested. The overview will be ready in a few minutes; reload the page then.")
                 elif enriched and enriched.get("summary_en"):
-                    _show_enriched(enriched)
+                    _show_enriched(enriched, key)
                 else:
                     st.warning((enriched or {}).get("enrich_error", "This filing couldn't be processed."))
             else:
@@ -141,7 +141,7 @@ def _ask_box(f: dict, key: str) -> None:
         html_block(f'<div class="answer">{esc(st.session_state[store])}</div>')
 
 
-def _show_enriched(f: dict) -> None:
+def _show_enriched(f: dict, key: str = "x") -> None:
     html_block(summary_html(f["summary_en"]))
     try:
         from services.notes import get as get_notes
@@ -157,6 +157,14 @@ def _show_enriched(f: dict) -> None:
     if f.get("body_en"):
         st.caption("Machine translation of the opening section")
         html_block(f'<div class="body-en">{esc(f["body_en"])}</div>')
+    elif "body_en" not in f and f.get("uid"):     # lists leave the long text out; load it when asked
+        if st.toggle("Show the machine translation", key=f"body-{key}-{f['uid']}"):
+            from services.pipeline import filing_body
+            body = filing_body(f["uid"])
+            if body:
+                html_block(f'<div class="body-en">{esc(body)}</div>')
+            else:
+                st.caption("No translated text stored for this filing.")
 
 
 def add_company_form(user: dict, key: str = "add") -> None:
@@ -223,28 +231,28 @@ def _add(user: dict, market: str, ticker: str) -> None:
         st.rerun()
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False, max_entries=300)
 def cached_english_news(name_en: str, ticker: str, limit: int = 10, market: str = "") -> list[dict]:
     """Google News, plus Yahoo Finance's feed for the share when the market is known."""
     return news.company_news(name_en, ticker, market, limit)
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False, max_entries=300)
 def cached_defence_news(region: str = "All") -> list[dict]:
     return news.defence_news(region)
 
 
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=900, show_spinner=False, max_entries=300)
 def cached_tv10() -> list[dict]:
     return news.tv10_tase()
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False, max_entries=300)
 def cached_market_news(region: str = "All") -> list[dict]:
     return news.market_news(region)
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_data(ttl=1800, show_spinner=False, max_entries=300)
 def cached_local_news(market: str, name_local: str, limit: int = 10) -> list[dict]:
     src = get_source(market)
     if not src or not src.news_local:
@@ -252,7 +260,7 @@ def cached_local_news(market: str, name_local: str, limit: int = 10) -> list[dic
     return news.local_news(name_local, src.news_local, src.source_lang, limit)
 
 
-@st.cache_data(ttl=10800, show_spinner=False)
+@st.cache_data(ttl=10800, show_spinner=False, max_entries=300)
 def cached_substack(name_en: str, ticker: str, newsletters: tuple = ()) -> dict:
     from services import substack
     return substack.lookup(name_en, ticker, list(newsletters))

@@ -59,12 +59,13 @@ def page() -> None:
 
 def companies_tab(cos: dict) -> None:
     watched = irwatch.watched()
+    from services.logos import websites
+    sites, lis = websites(cos), irwatch.linkedin_all()           # one lookup each for every company
     rows = []
     for (m, t), name in sorted(cos.items(), key=lambda kv: (kv[1] or "").lower()):
         ir, news = watched.get(f"{m}:{t}"), watched.get(f"{m}:{t}#news")
-        li = irwatch.linkedin(m, t)
-        from services.logos import website
-        rows.append({"Company": name, "Ticker": t, "Market": m, "Website": website(m, t),
+        li = lis.get(f"{m}:{t}")
+        rows.append({"Company": name, "Ticker": t, "Market": m, "Website": sites.get((m, t)),
                      "Investor page": (ir or {}).get("url"),
                      "Newsroom": (news or {}).get("url"), "LinkedIn": li.rstrip("/") + "/posts/" if li else None,
                      "Last checked": ((ir or news or {}).get("checked") or "")[:16].replace("T", " ")})
@@ -76,7 +77,7 @@ def companies_tab(cos: dict) -> None:
         "Newsroom": st.column_config.LinkColumn(display_text="Open"),
         "LinkedIn": st.column_config.LinkColumn(display_text="Posts ↗")})
     missing = [(m, t) for (m, t) in cos if not watched.get(f"{m}:{t}") or not watched.get(f"{m}:{t}#news")
-               or not irwatch.linkedin(m, t)]
+               or not lis.get(f"{m}:{t}")]
     if missing and st.button(f"Find missing pages for {len(missing)} companies", key="ir-find", type="primary",
                              icon=":material/travel_explore:"):
         bar = st.progress(0.0, text="Searching")

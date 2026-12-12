@@ -68,8 +68,38 @@ MAJOR = re.compile(r"reuters|bloomberg|financial times|\bft\b|wall street journa
                    r"finanzen|euronext|mint|economic times|scmp|caixin|asahi|nhk|the australian|afr", re.I)
 
 
+# Not news: stock quote, statistics and "latest headlines" pages that Google News and Yahoo list like articles,
+# e.g. "Varjo Technologies Oyj (VARJO.HE) Valuation Measures & Financial Statistics - Yahoo Finance".
+PAGE = re.compile(
+    r"latest stock news|news (&|and) headlines|stock news (&|and)|valuation measures|financial statistics|"
+    r"key statistics|statistics (&|and) (ratios|valuation)|stock price,? news|news,? quote|quote (&|and) history|"
+    r"stock quote|share quote|live (stock|share) price|real-?time (stock )?(quote|price)|stock price today|"
+    r"share price today|(stock|share) price (&|and) (news|chart|data)|historical (stock )?(prices|data|quotes)|"
+    r"price history|company profile|profile (&|and) executives|income statement|balance sheet|cash flow statement|"
+    r"annual (financials|income)|financial (statements|summary) for|analyst (ratings|estimates|recommendations)|"
+    r"price targets? (&|and) analyst|stock forecast|price prediction|share price forecast|options chain|"
+    r"major holders|insider roster|insider transactions\s*(-|$)|dividend history|stock chart|interactive chart|"
+    r"stock overview|market cap(italization)? (&|and|history)|(stock|share)s? (fundamentals|financials)\s*(-|$)|"
+    r"\bstock (price|quote)s?\s*[-|:]\s*\w|^\S.{0,80}\([A-Z0-9]{1,8}(\.[A-Z]{1,3})?\)\s*(stock|share)s?\s*(price|quote)",
+    re.I)
+PAGE_END = re.compile(r"\([A-Z0-9]{1,8}(\.[A-Z]{1,3})?\)\s*(stock|share)?\s*(price|quote|news|chart|overview|"
+                      r"summary|profile|financials|statistics|holders|analysis|forecast)?\s*(-\s*[\w!. ]{2,40})?$")
+
+
+def is_page(item: dict) -> bool:
+    """A quote or statistics page listed as if it were an article."""
+    title = (item.get("title") or "").strip()
+    link = item.get("link") or ""
+    if PAGE.search(title):
+        return True
+    if PAGE_END.search(title) and len(re.sub(r"\(.*?\)|-.*$", "", title).split()) <= 6:
+        return True                     # just "Company Oyj (VARJO.HE)" plus a page word
+    return bool(re.search(r"finance\.yahoo\.com/quote/[^/]+/?(key-statistics|profile|financials|holders|history|"
+                          r"analysis|options|chart|news)?/?(\?|$)", link))
+
+
 def is_junk(item: dict) -> bool:
-    return bool(JUNK.search(f'{item.get("source") or ""} {item.get("link") or ""}'))
+    return bool(JUNK.search(f'{item.get("source") or ""} {item.get("link") or ""}')) or is_page(item)
 
 
 def is_major(item: dict) -> bool:
@@ -126,7 +156,7 @@ def merge(*lists: list[dict], limit: int = 20) -> list[dict]:
     for item in sorted((i for lst in lists for i in lst),
                        key=lambda i: i.get("published") or datetime.min.replace(tzinfo=timezone.utc), reverse=True):
         key = _norm(item.get("title"))
-        if not key or key in seen:
+        if not key or key in seen or is_page(item):
             continue
         seen.add(key)
         out.append(item)

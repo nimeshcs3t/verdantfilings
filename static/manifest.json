@@ -1,7 +1,7 @@
 {
   "name": "Verdant Terminal",
-  "short_name": "Verdant",
-  "description": "Company filings, IPOs and your portfolio in one place.",
+  "short_name": "Verdant Terminal",
+  "description": "Verdant Terminal: filings, news, IR and your portfolio in one place.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -167,6 +167,7 @@ def _collect(user: dict, kinds: list[str], cos: dict, per_company: int) -> tuple
                               "kind": "Substack", "company": hit,
                               "market": next((m for (m, t) in cos if t == hit), "")})
     items = [i for i in items if not news.is_page(i)]          # quote and statistics pages aren't news
+    items = mention(items, cos)
     return tag(items, user), complete
 
 
@@ -253,11 +254,13 @@ def site_items(url: str, name: str, sector: str) -> list[dict]:
         when = None
         if e.get("date"):
             try:
-                when = datetime.fromisoformat(e["date"]).replace(tzinfo=timezone.utc)
+                when = datetime.fromisoformat(e["date"])
+                when = when if when.tzinfo else when.replace(tzinfo=timezone.utc)
             except ValueError:
                 when = None
         out.append({"title": e["title"], "link": e["link"], "source": name, "published": when, "kind": "My websites",
-                    "company": "", "sector": sector or "Unassigned", "summary": e.get("summary", "")})
+                    "company": "", "sector": sector or "Unassigned", "summary": e.get("summary", ""),
+                    "date_only": bool(e.get("date")) and len(str(e["date"])) <= 10})
     # Hebrew, Ukrainian or other non-English headlines (TV10, Militarnyi): translated, original kept underneath
     from services.translate import looks_english, translate_lines
     todo = [i for i in out if not looks_english(i["title"])]
@@ -283,7 +286,8 @@ def dedupe(items: list[dict]) -> list[dict]:
 
 
 def apply_filters(items: list[dict], days: int | None = None, major_only: bool = False, text: str = "",
-                  companies: set | None = None, sectors: set | None = None, smaller: bool = False) -> list[dict]:
+                  companies: set | None = None, sectors: set | None = None, smaller: bool = False,
+                  sites: set | None = None, mine_only: bool = False) -> list[dict]:
     out = []
     since = _now() - timedelta(days=days) if days else None
     word = text.strip().lower()
@@ -300,8 +304,47 @@ def apply_filters(items: list[dict], days: int | None = None, major_only: bool =
             continue
         if smaller and not i.get("smaller"):
             continue
+        if sites is not None and i["kind"] == "My websites" and i.get("source") not in sites:
+            continue
+        if mine_only and not i.get("company"):
+            continue
         out.append(i)
     return out
+
+
+def when_html(i: dict) -> str:
+    """'12 Dec 14:05 · 2 h ago' in your time zone; just the day when the site gives no time."""
+    from zoneinfo import ZoneInfo
+    from core.config import app_tz
+    p = i.get("published")
+    if not p:
+        return '<span title="The site gives no date for this article">no date</span>'
+    p = p if p.tzinfo else p.replace(tzinfo=timezone.utc)
+    local = p.astimezone(ZoneInfo(app_tz()))
+    year = "" if local.year == _now().year else f" {local.year}"
+    if i.get("date_only"):
+        return esc(f"{local:%a %d %b}{year}")
+    return f'<b>{esc(f"{local:%a %d %b}{year} {local:%H:%M}")}</b> · {esc(relative_time(p))}'
+
+
+def mention(items: list[dict], cos: dict) -> list[dict]:
+    """Defence, TV10, Substack and website articles that name one of your companies get that company's tag."""
+    from services.news import short_name
+    tests = []
+    for (m, t), name in cos.items():
+        short = short_name(name or "")
+        if len(short) < 4:
+            continue
+        words = [short] + ([short.split()[0]] if len(short.split()) > 1 and len(short.split()[0]) >= 6 else [])
+        tests.append((m, t, re.compile(r"(?<![\w])(" + "|".join(re.escape(w) for w in words) + r")(?![\w])", re.I)))
+    for i in items:
+        if i.get("company"):
+            continue
+        text = f'{i.get("title") or ""} {i.get("title_local") or ""}'
+        hit = next(((m, t) for m, t, rx in tests if rx.search(text)), None)
+        if hit:
+            i["market"], i["company"], i["mention"] = hit[0], hit[1], True
+    return items
 
 
 def render(items: list[dict], limit: int = 80) -> str:
@@ -315,8 +358,8 @@ def render(items: list[dict], limit: int = 80) -> str:
         orig = f'<div class="news-orig ko">{esc(i["title_local"])}</div>' if i.get("title_local") else ""
         link = esc(i.get("link") or "#")
         rows.append(f'<div class="nf"><div class="nf-top"><span class="nf-kind" style="color:{colour};border-color:{colour}">'
-                    f'{esc(i["kind"])}</span>{co}{sec}<span class="nf-meta">{esc(i.get("source") or "")}'
-                    f'{" · " + esc(relative_time(i["published"])) if i.get("published") else ""}</span></div>'
+                    f'{esc(i["kind"])}</span>{co}{sec}<span class="nf-meta">{esc(i.get("source") or "")}</span>'
+                    f'<span class="nf-when">{when_html(i)}</span></div>'
                     f'<a href="{link}" target="_blank" rel="noopener noreferrer">{esc(i.get("title") or "")}</a>{orig}</div>')
     return "".join(rows) or '<div class="empty">Nothing matches these filters.</div>'
 

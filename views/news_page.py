@@ -40,12 +40,21 @@ def page() -> None:
     all_sectors = sorted({i.get("sector") or "Unassigned" for i in items}, key=lambda x: (x == "Unassigned", x))
     secs = c5.pills("Sector", all_sectors, selection_mode="multi", key="nf-sectors",
                     help="Your own sectors (Account > Sectors & themes) where set, otherwise Yahoo Finance's sector.")
+    mine = c6.toggle("My companies only", key="nf-mine",
+                     help="Only articles about your watchlist, portfolio and ideas companies, including defence, "
+                          "TV10 and website articles that name one of them.")
     smaller = c6.toggle("Smaller & non-US companies", key="nf-small",
                         help="Only news about companies outside the US, or US companies worth under $2bn, plus "
                              "Korean, Israeli and European defence news. Leaves out the big US names that fill most "
                              "feeds.")
+    site_pick = None
+    if "My websites" in kinds:
+        from services import settings as settings_svc
+        names = [s_.get("name") or s_["url"] for s_ in settings_svc.get(user["id"]).get("news_sites") or []]
+        site_pick = st.multiselect("My websites", names, placeholder="All my websites", key="nf-sites",
+                                   help="Pick the websites to read now. Leave empty for all of them.")
     items = newsfeed.apply_filters(items, days, major, text, {t for _, t in chosen} if picked else None,
-                                   set(secs) if secs else None, smaller)
+                                   set(secs) if secs else None, smaller, set(site_pick) if site_pick else None, mine)
     counts = {k: sum(1 for i in items if i["kind"] == k) for k in kinds}
     st.caption(f"{len(items)} items · " + " · ".join(f"{k} {n}" for k, n in counts.items() if n))
     html_block(newsfeed.render(items, 150))

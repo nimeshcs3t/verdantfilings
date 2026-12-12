@@ -219,11 +219,18 @@ def page() -> None:
                 personal.save_note(user["id"], market, comp["ticker"], body)
                 st.toast("Notes saved")
 
-    tab_filings, tab_fin, tab_ins, tab_news, tab_peers, tab_chat = st.tabs(["Filings", "Financials", "Insiders", "News",
-                                                                            "Peers", "Discussion"])
+    # News, IR and Peers read other websites, so they load only when you open them
+    tab_filings, tab_fin, tab_ins, tab_news, tab_ir, tab_peers, tab_chat = st.tabs(
+        ["Filings", "Financials", "Insiders", "News", "IR & website", "Peers", "Discussion"], key="co-tabs",
+        on_change="rerun")
 
     with tab_peers:
-        peers_tab(user, market, comp)
+        if tab_peers.open is not False:
+            peers_tab(user, market, comp)
+
+    with tab_ir:
+        if tab_ir.open is not False:
+            ir_tab(user, market, comp)
 
     with tab_fin:
         financials_tab(market, comp["ticker"])
@@ -254,6 +261,15 @@ def page() -> None:
             st.caption(src.attribution)
 
     with tab_news:
+        if tab_news.open is not False:
+            news_tab(user, market, comp, src)
+
+    with tab_chat:
+        discussion(market, comp["ticker"], user)
+
+
+def news_tab(user: dict, market: str, comp: dict, src) -> None:
+    if True:
         local_label = f"{src.country} press, translated"
         options = ["English press"] + ([local_label] if src.news_local else []) + ["Substack"]
         press = st.segmented_control("Press", options, default="English press", key="co-press",
@@ -269,8 +285,48 @@ def page() -> None:
         else:
             render_news(cached_english_news(comp["name_en"], comp["ticker"], 15, market))
 
-    with tab_chat:
-        discussion(market, comp["ticker"], user)
+
+def ir_tab(user: dict, market: str, comp: dict) -> None:
+    """Everything the company publishes itself, and every article that names it: press releases, new links on its
+    investor page and newsroom, IR emails, and mentions on your news websites, defence news, TV10 and Substack."""
+    from services import irwatch
+    from services.logos import website
+    from . import newsfeed
+    t, name = comp["ticker"], comp["name_en"]
+    ir, newsroom, li, site = irwatch.get(market, t), irwatch.get(market, t, "news"), irwatch.linkedin(market, t), \
+        website(market, t)
+    links = [(lab, u) for lab, u in (("Website", site), ("Investor page", (ir or {}).get("url")),
+                                     ("Newsroom", (newsroom or {}).get("url")),
+                                     ("LinkedIn posts", li.rstrip("/") + "/posts/" if li else None)) if u]
+    if links:
+        html_block('<div class="co-links">' + "".join(
+            f'<a href="{esc(u)}" target="_blank" rel="noopener noreferrer">{esc(lab)} ↗</a>' for lab, u in links) + "</div>")
+    kinds = ["Press releases", "Investor pages", "IR emails", "My websites", "Defence", "Tel Aviv (TV10)", "Substack"]
+    c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
+    show = c1.pills("Show", kinds, selection_mode="multi", default=kinds, key="co-ir-kinds") or kinds
+    days = {"30 days": 30, "90 days": 90, "1 year": 365}[c2.selectbox("Period", ["30 days", "90 days", "1 year"],
+                                                                      index=1, key="co-ir-days")]
+    with st.spinner("Collecting"):
+        items = newsfeed.collect(user, show, {(market, t): name}, per_company=20)
+    items = newsfeed.apply_filters(newsfeed.dedupe(items), days, companies={t})
+    st.caption(f"{len(items)} items · " + " · ".join(f"{k} {n}" for k in show
+                                                     if (n := sum(i['kind'] == k for i in items))))
+    html_block(newsfeed.render(items, 150) if items else
+               '<div class="empty">Nothing from or about this company in this period. Add its investor page and '
+               'newsroom on the IR page (Pages per company), or its website below.</div>')
+    now = newsfeed.on_pages_now({(market, t): name})
+    if now:
+        with st.expander("On its investor page and newsroom now", icon=":material/list:"):
+            html_block(now)
+    if not ir or not newsroom:
+        if st.button("Find its investor page, newsroom and LinkedIn", key=f"co-ir-find-{t}",
+                     icon=":material/travel_explore:"):
+            with st.spinner("Searching"):
+                try:
+                    irwatch.auto_all(market, t)
+                except Exception as exc:
+                    st.warning(f"Couldn't search: {exc.__class__.__name__}")
+            st.rerun()
 
 
 def _search_results(query: str) -> None:

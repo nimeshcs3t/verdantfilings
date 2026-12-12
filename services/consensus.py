@@ -113,3 +113,30 @@ def calendar(pairs: list[tuple[str, str]], days: int = 60) -> list[dict]:
                     "source": source, **{k: c.get(k) for k in ("eps_avg", "eps_low", "eps_high", "rev_avg", "analysts",
                                                                  "last_eps", "last_est", "surprise", "currency")}})
     return sorted(out, key=lambda r: r["date"])
+
+
+def sector(market: str, ticker: str) -> str | None:
+    """Yahoo Finance's sector for a company (e.g. 'Technology', 'Industrials'), cached for 30 days."""
+    import json
+    from datetime import datetime, timezone
+    from core.usage import get_state, set_state
+    key = f"ysector:{market}:{ticker}"
+    try:
+        hit = json.loads(get_state(key) or "null")
+        if hit and (datetime.now(timezone.utc) - datetime.fromisoformat(hit["at"])).days < 30:
+            return hit["sector"] or None
+    except (ValueError, KeyError):
+        pass
+    sym, got = symbol(market, ticker), _crumb()
+    if not sym or not got:
+        return None
+    s, crumb = got
+    try:
+        r = s.get(f"https://query2.finance.yahoo.com/v10/finance/quoteSummary/{sym}",
+                  params={"modules": "assetProfile", "crumb": crumb}, timeout=15)
+        prof = ((r.json().get("quoteSummary", {}).get("result") or [{}])[0] or {}).get("assetProfile") or {}
+    except (requests.RequestException, ValueError):
+        return None
+    value = prof.get("sector") or ""
+    set_state(key, json.dumps({"sector": value, "at": datetime.now(timezone.utc).isoformat()}))
+    return value or None

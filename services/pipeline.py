@@ -394,6 +394,7 @@ def run_once() -> dict:
     collector = _WarningCollector()
     logging.getLogger().addHandler(collector)
     stats = {"listed": 0, "companies": 0, "new": 0, "summaries": 0, "errors": 0, "alerts": 0}
+    crashed = None
     try:
         try:
             stats["listed"] = refresh_listings()
@@ -411,7 +412,7 @@ def run_once() -> dict:
         from .alerts import run_alerts
         # (stats key, job, minimum minutes between runs; 0 = every run)
         steps = [("retranslated", retranslate_titles, 0), ("summaries", process_overviews, 0), (None, run_alerts, 0),
-                 ("commands", bot.process_updates, 0), ("price_alerts", portfolio.check_alerts, 0),
+                 ("commands", bot.process_updates, 0), ("price_alerts", portfolio.check_alerts, 0), ("stop_losses", portfolio.check_stops, 0),
                  ("events", events.refresh, 30), ("insiders", insiders.refresh, 60),
                  ("investor_pages", irwatch.refresh, 60),
                  ("ir_inbox", irmail.refresh, 60),
@@ -439,6 +440,9 @@ def run_once() -> dict:
             stats["cleaned"] = sum(cleaned.values()) if cleaned else 0
         except Exception as exc:
             log.warning("clean-up failed: %s", exc)
+    except Exception as exc:
+        crashed = f"{exc.__class__.__name__}: {exc}"
+        log.error("background job crashed: %s", crashed)
     finally:
         logging.getLogger().removeHandler(collector)
     try:
@@ -446,5 +450,12 @@ def run_once() -> dict:
         log_run(time.time() - started, stats, collector.messages)
     except Exception:
         pass
+    try:                                       # problems go to the admin's Telegram, once per 12 hours each
+        from .ops_alerts import notify
+        notify(collector.messages, crashed)
+    except Exception as exc:
+        log.warning("ops alerts failed: %s", exc)
     stats["warnings"] = len(collector.messages)
+    if crashed:
+        raise RuntimeError(crashed)
     return stats

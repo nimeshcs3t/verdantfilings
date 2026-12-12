@@ -356,3 +356,83 @@ def check_alerts() -> int:
             with get_engine().begin() as conn:
                 conn.execute(update(price_alerts).where(price_alerts.c.id == a["id"]).values(**values))
     return sent
+
+
+# ---- stop losses ------------------------------------------------------------------------
+def get_stops(user_id: int) -> dict[tuple[str, str], dict]:
+    """{(market, ticker): {"price": stop price, "trail": trailing % or None, "high": highest close since set}}"""
+    from . import settings
+    raw = settings.get(user_id).get("stops") or {}
+    out = {}
+    for k, v in raw.items():
+        m, _, t = k.partition(":")
+        out[(m, t)] = v if isinstance(v, dict) else {"price": v}
+    return out
+
+
+def set_stop(user_id: int, market: str, ticker: str, price: float | None, trail: float | None = None) -> None:
+    from . import settings
+    raw = dict(settings.get(user_id).get("stops") or {})
+    key = f"{market}:{ticker}"
+    if not price and not trail:
+        raw.pop(key, None)
+    else:
+        raw[key] = {"price": float(price) if price else None, "trail": float(trail) if trail else None,
+                    "high": None, "set": datetime.now(ZoneInfo("UTC")).date().isoformat()}
+    settings.save(user_id, stops=raw)
+
+
+def stop_level(stop: dict, hist: list) -> float | None:
+    """The stop price now: fixed, or trailing (a % below the highest close since it was set), whichever is higher."""
+    levels = []
+    if stop.get("price"):
+        levels.append(stop["price"])
+    if stop.get("trail") and hist:
+        since = stop.get("set") or ""
+        highs = [v for d, v in hist if d.isoformat() >= since] or [hist[-1][1]]
+        levels.append(max(highs) * (1 - stop["trail"] / 100))
+    return max(levels) if levels else None
+
+
+def check_stops() -> int:
+    """Worker: Telegram (or email) alert when a holding closes at or below its stop. Fires once per breach; re-arms
+    after the price recovers 2% above the stop."""
+    from sqlalchemy import select as _sel
+    from core.db import users
+    from core.usage import get_state, set_state
+    from . import deliver
+    from .pipeline import get_company
+    with get_engine().connect() as conn:
+        uids = [r[0] for r in conn.execute(_sel(users.c.id).where(users.c.is_active == True))]  # noqa: E712
+    sent = 0
+    for uid in uids:
+        stops = get_stops(uid)
+        if not stops:
+            continue
+        held = {(h["market"], h["ticker"]): h for h in current_holdings(uid)}
+        for (m, t), stop in stops.items():
+            try:
+                h = prices.history(m, t)
+            except Exception:
+                continue
+            if not h:
+                continue
+            level, last = stop_level(stop, h), h[-1][1]
+            if not level:
+                continue
+            key = f"stop:{uid}:{m}:{t}"
+            hit = get_state(key) == "hit"
+            if last <= level and not hit:
+                comp = get_company(m, t, resolve=False) or {"name_en": t}
+                pos = held.get((m, t))
+                avg = pos["avg_price"] if pos else None
+                text = (f"<b>Stop loss hit</b>\n<b>{comp['name_en']}</b>  {t}\nLast close {last:,.2f} is at or below "
+                        f"your stop at {level:,.2f}" + (f" ({'trailing ' + format(stop['trail'], 'g') + '%' if stop.get('trail') else 'fixed'})")
+                        + (f"\nYou hold {pos['shares']:,.0f} shares, average cost {avg:,.2f} "
+                           f"({(last / avg - 1) * 100:+.1f}%)" if pos and avg else "")
+                        + "\nNothing is sold automatically.")
+                sent += deliver.send(uid, f"Stop loss hit: {comp['name_en']}", text, kind="alert")
+                set_state(key, "hit")
+            elif hit and last > level * 1.02:
+                set_state(key, "")                 # recovered: alert again on the next breach
+    return sent

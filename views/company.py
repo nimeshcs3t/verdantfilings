@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 
 import streamlit as st
 
@@ -220,9 +220,13 @@ def page() -> None:
                 st.toast("Notes saved")
 
     # News, IR and Peers read other websites, so they load only when you open them
-    tab_filings, tab_fin, tab_ins, tab_news, tab_ir, tab_peers, tab_chat = st.tabs(
-        ["Filings", "Financials", "Insiders", "News", "IR & website", "Peers", "Discussion"], key="co-tabs",
+    tab_filings, tab_fin, tab_ins, tab_news, tab_ir, tab_orders, tab_peers, tab_chat = st.tabs(
+        ["Filings", "Financials", "Insiders", "News", "IR & website", "Order book", "Peers", "Discussion"], key="co-tabs",
         on_change="rerun")
+
+    with tab_orders:
+        if tab_orders.open is not False:
+            order_tab(user, market, comp)
 
     with tab_peers:
         if tab_peers.open is not False:
@@ -719,3 +723,82 @@ def results_card_panel(market: str, comp: dict) -> None:
                 st.warning(err)
             else:
                 st.rerun()
+
+
+def order_tab(user: dict, market: str, comp: dict) -> None:
+    """Every order the company announced: size, type, client and delivery date. Typed in, or found in its filings."""
+    import pandas as pd
+    from services import orderbook
+    uid, t = user["id"], comp["ticker"]
+    rows = orderbook.get(uid, market, t)
+    found = orderbook.from_filings(uid, market, t)
+
+    if rows:
+        by_cur: dict = {}
+        for r in rows:
+            if r.get("size") and r.get("type") != "Cancelled":
+                by_cur[r.get("currency") or "?"] = by_cur.get(r.get("currency") or "?", 0) + float(r["size"])
+        year_ago = (date.today() - timedelta(days=365)).isoformat()
+        last12: dict = {}
+        for r in rows:
+            if r.get("size") and r.get("type") != "Cancelled" and str(r.get("date") or "") >= year_ago:
+                last12[r.get("currency") or "?"] = last12.get(r.get("currency") or "?", 0) + float(r["size"])
+        fmt = lambda d: " + ".join(f"{v:,.1f}m {c}" for c, v in sorted(d.items(), key=lambda kv: -kv[1])) or "–"
+        html_block(f'<div class="dash" style="grid-template-columns:repeat(3,1fr)">'
+                   f'<div class="stat"><div class="k">Orders</div><div class="v">{len(rows)}</div>'
+                   f'<div class="sub">{sum(1 for r in rows if not r.get("size"))} without a size</div></div>'
+                   f'<div class="stat"><div class="k">Total announced</div><div class="v">{esc(fmt(by_cur))}</div>'
+                   f'<div class="sub">all orders in the book</div></div>'
+                   f'<div class="stat"><div class="k">Last 12 months</div><div class="v">{esc(fmt(last12))}</div>'
+                   f'<div class="sub">by announcement date</div></div></div>')
+
+    if found:
+        st.info(f"{len(found)} order announcement{'s' if len(found) != 1 else ''} in this company's filings "
+                f"{'are' if len(found) != 1 else 'is'} not in the order book yet. Size, client and delivery date are "
+                f"read from the headline; check them, and use AI below to read the rest from the filing.",
+                icon=":material/inventory:")
+        c1, c2, _ = st.columns([1.2, 1.4, 2])
+        if c1.button(f"Add {len(found)} from filings", key=f"ob-add-{t}", type="primary", icon=":material/playlist_add:"):
+            orderbook.save(uid, market, t, rows + found)
+            st.rerun()
+        if c2.button("Add and read details with AI", key=f"ob-ai-{t}", icon=":material/auto_awesome:",
+                     help="Reads each filing's text for the size, client and delivery date the headline leaves out. "
+                          "Uses your AI allowance (one request per order)."):
+            with st.spinner(f"Reading {min(len(found), 20)} filings"):
+                filled = [orderbook.ai_details(r, comp["name_en"]) for r in found[:20]] + found[20:]
+            orderbook.save(uid, market, t, rows + filled)
+            st.rerun()
+
+    st.caption("Edit any cell, add a row at the bottom for an order you know about, then Save. Size is in millions.")
+    df = pd.DataFrame(rows or [], columns=orderbook.COLUMNS)
+    df["date"] = pd.to_datetime(df["date"], errors="coerce").dt.date
+    df["size"] = pd.to_numeric(df["size"], errors="coerce")
+    edited = st.data_editor(
+        df, key=f"ob-ed-{t}", num_rows="dynamic", hide_index=True, width="stretch",
+        column_order=["date", "size", "currency", "type", "client", "delivery_by", "note", "link"],
+        column_config={
+            "date": st.column_config.DateColumn("Announced", format="DD MMM YYYY", width=110),
+            "size": st.column_config.NumberColumn("Order size (m)", format="%.1f", width=110,
+                                                  help="In millions of the currency"),
+            "currency": st.column_config.SelectboxColumn("Currency", width=80, options=[
+                "SEK", "EUR", "USD", "NOK", "DKK", "GBP", "PLN", "ILS", "KRW", "JPY", "AUD", "CAD", "CHF"]),
+            "type": st.column_config.SelectboxColumn("Type", options=orderbook.TYPES, width=150),
+            "client": st.column_config.TextColumn("Client", width=180),
+            "delivery_by": st.column_config.TextColumn("Delivery by", width=110, help="e.g. Q3 2027, 2027-2028"),
+            "note": st.column_config.TextColumn("Announcement / note", width=320),
+            "link": st.column_config.LinkColumn("Link", display_text="open", width=60),
+        })
+    c1, c2, _ = st.columns([1, 1.6, 3])
+    if c1.button("Save", key=f"ob-save-{t}", type="primary", icon=":material/save:"):
+        out = edited.to_dict("records")
+        for r in out:
+            r["date"] = r["date"].isoformat() if hasattr(r.get("date"), "isoformat") else (r.get("date") or "")
+            r["size"] = None if pd.isna(r.get("size")) else r["size"]
+            for k in ("currency", "type", "client", "delivery_by", "note", "link", "uid"):
+                r[k] = "" if r.get(k) is None or (isinstance(r.get(k), float) and pd.isna(r[k])) else r[k]
+        orderbook.save(uid, market, t, out)
+        st.toast("Order book saved.")
+        st.rerun()
+    if rows:
+        c2.download_button("Download CSV", df.to_csv(index=False).encode(), f"{t}-order-book.csv", "text/csv",
+                           key=f"ob-csv-{t}", icon=":material/download:")

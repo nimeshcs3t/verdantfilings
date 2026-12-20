@@ -212,6 +212,35 @@ def add_company_form(user: dict, key: str = "add") -> None:
             if st.button(label, key=f"pick-{key}-{m}-{t}", type="tertiary"):
                 st.session_state.pop(f"matches-{key}", None)
                 _add(user, m, t)
+    if market == "SE":
+        small_venue_form(user, key)
+
+
+def small_venue_form(user: dict, key: str) -> None:
+    """Swedish companies on Spotlight or NGM aren't in the Nasdaq Stockholm list: add them by ticker and name."""
+    with st.expander("Swedish company on Spotlight or NGM?", icon=":material/add_business:"):
+        st.caption("Search covers Nasdaq Stockholm and First North. For a Spotlight Stock Market or NGM company, give its "
+                   "ticker and name: its press releases (Cision, MFN) then come in as filings, translated, with alerts.")
+        with st.form(f"small-{key}", border=False):
+            c1, c2, c3 = st.columns([1, 2, 1])
+            t = c1.text_input("Ticker", placeholder="HEAD B")
+            name = c2.text_input("Company name", placeholder="HEAD Engineering AB")
+            venue = c3.selectbox("Market", ["Spotlight", "NGM"])
+            site = st.text_input("Website (optional)", placeholder="https://www.head-engineering.se")
+            if st.form_submit_button("Add company", type="primary"):
+                from sources.nordic import add_listing
+                try:
+                    ticker = add_listing("SE", t, name, venue, site)
+                except ValueError as exc:
+                    st.warning(str(exc))
+                else:
+                    if site.strip():
+                        try:
+                            from services.irwatch import set_website
+                            set_website("SE", ticker, site.strip())
+                        except Exception:
+                            pass
+                    _add(user, "SE", ticker)
 
 
 def _add(user: dict, market: str, ticker: str) -> None:

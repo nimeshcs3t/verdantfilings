@@ -20,6 +20,40 @@ BASE_PARAMS = {"type": "json", "showAttachments": "true", "showCnsSpecific": "tr
                "dateMask": "yyyy-MM-dd HH:mm:ss", "start": 0, "dir": "DESC"}
 
 
+# Companies on Spotlight Stock Market and NGM (Stockholm). Yahoo's Stockholm list and the Nasdaq news feed only cover
+# Nasdaq Stockholm and First North, so these are kept here, plus any you add yourself (bot_state "extra_listings").
+SMALL_VENUES = ("Spotlight", "NGM")
+BUILT_IN = {"SE:HEAD-B": {"name": "HEAD Engineering AB", "venue": "Spotlight", "website": "https://www.head-engineering.se"}}
+WIRE_SITES = "site:news.cision.com OR site:mb.cision.com OR site:mfn.se OR site:spotlightstockmarket.com OR site:ngm.se"
+
+
+def extra_listings(market: str | None = None) -> dict:
+    """{"SE:HEAD-B": {"name", "venue", "website"}}: Spotlight and NGM companies, built in and added by you."""
+    import json
+    from core.usage import get_state
+    try:
+        mine = json.loads(get_state("extra_listings") or "{}")
+    except ValueError:
+        mine = {}
+    allx = {**BUILT_IN, **mine}
+    return {k: v for k, v in allx.items() if market is None or k.split(":", 1)[0] == market}
+
+
+def add_listing(market: str, ticker: str, name: str, venue: str, website: str = "") -> str:
+    import json
+    from core.usage import get_state, set_state
+    t = re.sub(r"[^A-Z0-9\-]", "", ticker.strip().upper().replace(" ", "-"))
+    if not t or not name.strip():
+        raise ValueError("Give both the ticker and the company name.")
+    try:
+        mine = json.loads(get_state("extra_listings") or "{}")
+    except ValueError:
+        mine = {}
+    mine[f"{market}:{t}"] = {"name": name.strip(), "venue": venue, "website": website.strip()}
+    set_state("extra_listings", json.dumps(mine))
+    return t
+
+
 def _core(name: str) -> str:
     n = re.sub(r"\(.*?\)", "", name or "")
     return " ".join(n.replace("publ.", "").replace("publ", "").split())
@@ -64,6 +98,10 @@ class NordicSource(FilingSource):
     def resolve(self, ticker: str) -> Company | None:
         from services.prices import symbol_details
         t = self.normalize_ticker(ticker)
+        extra = extra_listings(self.market).get(f"{self.market}:{t}") if t else None
+        if extra:                                    # Spotlight or NGM: not on Yahoo's Stockholm list
+            name = _core(extra["name"])
+            return Company(self.market, t, name, extra["name"], name)
         details = symbol_details(f"{t}{self.suffix}") if t else None
         if not details:
             return None
@@ -72,7 +110,13 @@ class NordicSource(FilingSource):
 
     def search(self, query: str, limit: int = 8) -> list[Company]:
         from services.prices import yahoo_search
+        q = query.strip().lower()
         out = []
+        for key, e in extra_listings(self.market).items():      # Spotlight and NGM companies first when they match
+            t = key.split(":", 1)[1]
+            if q in e["name"].lower() or q.replace(" ", "-") in t.lower():
+                name = _core(e["name"])
+                out.append(Company(self.market, t, name, e["name"], f'{name} ({e["venue"]})'))
         for hit in yahoo_search(query, (self.exchange,), limit):
             t = hit["symbol"].removesuffix(self.suffix)
             name = _core(hit.get("longname") or hit.get("shortname") or t)
@@ -188,7 +232,39 @@ class NordicSource(FilingSource):
                       company_name=company.name_en, filed_date=when, title_local=title,
                       filer=i.get("cnsCategory") or "", url=i.get("messageUrl") or "", title_en=english)
 
+    def _venue(self, company: Company) -> str | None:
+        e = extra_listings(self.market).get(f"{self.market}:{company.ticker}")
+        return e["venue"] if e else None
+
+    def _wire_filings(self, company: Company, start: date, end: date) -> list[Filing]:
+        """Spotlight and NGM companies publish through Cision or MFN, not Nasdaq: their releases, found with Google
+        News on those wire sites (titles and links; the text is on the linked page)."""
+        import hashlib
+        from datetime import timedelta
+        from services.news import google_news
+        core = _core(company.name_local or company.name_en)
+        first = core.split()[0].lower()
+        q = f'"{core}" ({WIRE_SITES}) after:{start - timedelta(days=1)} before:{end + timedelta(days=1)}'
+        items = google_news(q, hl="sv", gl="SE", ceid="SE:sv", limit=100) + google_news(q, limit=100)
+        out, seen = [], set()
+        for i in items:
+            title = re.sub(r"\s+-\s+(Cision|MFN|Spotlight|Placera|NGM)[^-]*$", "", i.get("title") or "", flags=re.I).strip()
+            when = i["published"].date() if i.get("published") else None
+            if not title or first not in title.lower() or not when or not start <= when <= end:
+                continue
+            key = re.sub(r"\W+", " ", title.lower()).strip()
+            if key in seen:
+                continue
+            seen.add(key)
+            uid = f"{self.market}:w{hashlib.sha1(f'{company.ticker}|{key}'.encode()).hexdigest()[:16]}"
+            out.append(Filing(uid=uid, market=self.market, ticker=company.ticker, company_name=company.name_en,
+                              filed_date=when, title_local=title, filer=f"{self._venue(company)} press release",
+                              url=i.get("link") or ""))
+        return out
+
     def list_filings(self, company: Company, start: date, end: date) -> list[Filing]:
+        if self._venue(company):
+            return self._wire_filings(company, start, end)
         items = self._items(company, start, end)
         # the same release often comes in English and the local language at the same minute: keep the English one,
         # but only when that English version is actually here (a Finnish-only release must not be dropped)
@@ -249,7 +325,17 @@ class NordicSource(FilingSource):
         from sqlalchemy import select
         with get_engine().connect() as conn:
             url = conn.execute(select(filings.c.url).where(filings.c.uid == uid)).scalar()
-        return html_text(self.http.get(url).text) if url else ""
+        if not url:
+            return ""
+        if ":w" in uid:                       # a Spotlight / NGM release on Cision or MFN
+            import requests
+            try:
+                r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0"}, allow_redirects=True)
+            except Exception:
+                return ""
+            text = html_text(r.text)
+            return text if len(text) > 400 and "news.google" not in r.url else ""
+        return html_text(self.http.get(url).text)
 
 
 def nordic_sources() -> list[NordicSource]:

@@ -170,7 +170,7 @@ def page() -> None:
                                     label_visibility="collapsed") or "All"
         with st.spinner("Loading headlines"):
             items = newsfeed.collect(user, views[feed], pairs, per_company=6)
-        items = newsfeed.dedupe(items)
+        items = newsfeed.drop_hidden(newsfeed.dedupe(items), newsfeed.hidden_sources(user["id"]))
         if feed == "Smaller & non-US":
             items = [i for i in items if i.get("smaller")]
         if feed == "Defence":                     # your defence sites, not your tech or IPO ones

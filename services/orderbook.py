@@ -134,8 +134,14 @@ def save(user_id: str, market: str, ticker: str, rows: list[dict]) -> None:
                 r["size"] = None
         clean.append(r)
     clean.sort(key=lambda r: str(r.get("date") or ""), reverse=True)
-    book[f"{market}:{ticker}"] = clean
-    settings_svc.save(user_id, orderbook=book)
+    key = f"{market}:{ticker}"
+    # orders from filings that you deleted stay deleted: the automatic fill skips them
+    removed = {r.get("uid") for r in book.get(key) or [] if r.get("uid")} - {r.get("uid") for r in clean}
+    skip = dict(settings_svc.get(user_id).get("orderbook_skip") or {})
+    if removed:
+        skip[key] = sorted(set(skip.get(key) or []) | removed)
+    book[key] = clean
+    settings_svc.save(user_id, orderbook=book, orderbook_skip=skip)
 
 
 def all_books(user_id: str) -> dict:
@@ -149,6 +155,7 @@ def from_filings(user_id: str, market: str, ticker: str, days: int = 730) -> lis
     from sqlalchemy import select
     from core.db import filings, get_engine
     known = {r.get("uid") for r in get(user_id, market, ticker) if r.get("uid")}
+    known |= set((settings_svc.get(user_id).get("orderbook_skip") or {}).get(f"{market}:{ticker}") or [])
     with get_engine().connect() as conn:
         rows = conn.execute(select(filings.c.uid, filings.c.filed_date, filings.c.title_en, filings.c.title_local,
                                    filings.c.url, filings.c.summary_en)
@@ -218,3 +225,28 @@ def ai_details(row: dict, company: str) -> dict:
                 out[k] = got[k]
         return out
     return row
+
+
+def add_found(user_id, market: str, ticker: str) -> int:
+    """Put order announcements from filings into the book (headline details). Returns how many were added."""
+    found = from_filings(user_id, market, ticker)
+    if found:
+        save(user_id, market, ticker, get(user_id, market, ticker) + found)
+    return len(found)
+
+
+def refresh() -> int:
+    """Worker: keep every member's order books filled from new filings, for watchlist and portfolio companies."""
+    from sqlalchemy import select
+    from core.db import get_engine, transactions, watchlist
+    with get_engine().connect() as conn:
+        pairs = {tuple(r) for r in conn.execute(select(watchlist.c.user_id, watchlist.c.market, watchlist.c.ticker))}
+        pairs |= {tuple(r) for r in conn.execute(select(transactions.c.user_id, transactions.c.market,
+                                                        transactions.c.ticker).distinct())}
+    added = 0
+    for uid, m, t in sorted(pairs):
+        try:
+            added += add_found(uid, m, t)
+        except Exception:
+            continue
+    return added

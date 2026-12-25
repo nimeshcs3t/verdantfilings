@@ -48,13 +48,23 @@ def page() -> None:
                              "Korean, Israeli and European defence news. Leaves out the big US names that fill most "
                              "feeds.")
     site_pick = None
+    w1, w2 = st.columns(2)
     if "My websites" in kinds:
         from services import settings as settings_svc
         names = [s_.get("name") or s_["url"] for s_ in settings_svc.get(user["id"]).get("news_sites") or []]
-        site_pick = st.multiselect("My websites", names, placeholder="All my websites", key="nf-sites",
+        site_pick = w1.multiselect("My websites", names, placeholder="All my websites", key="nf-sites",
                                    help="Pick the websites to read now. Leave empty for all of them.")
     items = newsfeed.apply_filters(items, days, major, text, {t for _, t in chosen} if picked else None,
                                    set(secs) if secs else None, smaller, set(site_pick) if site_pick else None, mine)
+    from services import settings as settings_svc
+    saved = sorted(newsfeed.hidden_sources(user["id"]))
+    present = sorted({i.get("source") or "" for i in items if i.get("source")} | set(saved), key=str.lower)
+    hide = w2.multiselect("Hide these websites", present, default=saved, key="nf-hide",
+                          placeholder="Pick websites or outlets to hide",
+                          help="Hidden here and in Today's headlines, and remembered. Remove a name to see it again.")
+    if sorted(hide) != saved:
+        settings_svc.save(user["id"], news_hidden=sorted(hide))
+    items = newsfeed.drop_hidden(items, set(hide))
     counts = {k: sum(1 for i in items if i["kind"] == k) for k in kinds}
     st.caption(f"{len(items)} items · " + " · ".join(f"{k} {n}" for k, n in counts.items() if n))
     html_block(newsfeed.render(items, 150))

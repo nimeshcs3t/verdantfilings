@@ -305,14 +305,29 @@ def ir_tab(user: dict, market: str, comp: dict) -> None:
     if links:
         html_block('<div class="co-links">' + "".join(
             f'<a href="{esc(u)}" target="_blank" rel="noopener noreferrer">{esc(lab)} ↗</a>' for lab, u in links) + "</div>")
-    kinds = ["Press releases", "Investor pages", "IR emails", "My websites", "Defence", "Tel Aviv (TV10)", "Substack"]
+    own = ["Company website", "Filings"]
+    kinds = own + ["Press releases", "Investor pages", "IR emails", "My websites", "Defence", "Tel Aviv (TV10)",
+                   "Substack"]
     c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
     show = c1.pills("Show", kinds, selection_mode="multi", default=kinds, key="co-ir-kinds") or kinds
     days = {"30 days": 30, "90 days": 90, "1 year": 365}[c2.selectbox("Period", ["30 days", "90 days", "1 year"],
                                                                       index=1, key="co-ir-days")]
     with st.spinner("Collecting"):
-        items = newsfeed.collect(user, show, {(market, t): name}, per_company=20)
+        items = newsfeed.collect(user, [k for k in show if k not in own], {(market, t): name}, per_company=20)
+        if "Company website" in show:
+            try:
+                items += newsfeed.company_site_items(
+                    (("Website", site), ("Investor page", (ir or {}).get("url")),
+                     ("Newsroom", (newsroom or {}).get("url"))), name, t, market)
+            except Exception:
+                pass
+        if "Filings" in show:
+            items += newsfeed.company_filings_items(market, t)
+    # newest first; items without a date (some pages give none) go to the end instead of being dropped
+    undated = [i for i in items if not i.get("published") and i["kind"] == "Company website"]
     items = newsfeed.apply_filters(newsfeed.dedupe(items), days, companies={t})
+    seen = {i.get("link") for i in items}
+    items += [i for i in undated if i.get("link") not in seen]
     st.caption(f"{len(items)} items · " + " · ".join(f"{k} {n}" for k in show
                                                      if (n := sum(i['kind'] == k for i in items))))
     html_block(newsfeed.render(items, 150) if items else
@@ -730,8 +745,10 @@ def order_tab(user: dict, market: str, comp: dict) -> None:
     import pandas as pd
     from services import orderbook
     uid, t = user["id"], comp["ticker"]
+    if orderbook.add_found(uid, market, t):       # new order announcements in filings go straight into the book
+        st.toast("Added new orders from this company's filings.")
     rows = orderbook.get(uid, market, t)
-    found = orderbook.from_filings(uid, market, t)
+    missing = [r for r in rows if r.get("uid") and not (r.get("client") and r.get("delivery_by") and r.get("size"))]
 
     if rows:
         by_cur: dict = {}
@@ -752,21 +769,16 @@ def order_tab(user: dict, market: str, comp: dict) -> None:
                    f'<div class="stat"><div class="k">Last 12 months</div><div class="v">{esc(fmt(last12))}</div>'
                    f'<div class="sub">by announcement date</div></div></div>')
 
-    if found:
-        st.info(f"{len(found)} order announcement{'s' if len(found) != 1 else ''} in this company's filings "
-                f"{'are' if len(found) != 1 else 'is'} not in the order book yet. Size, client and delivery date are "
-                f"read from the headline; check them, and use AI below to read the rest from the filing.",
-                icon=":material/inventory:")
-        c1, c2, _ = st.columns([1.2, 1.4, 2])
-        if c1.button(f"Add {len(found)} from filings", key=f"ob-add-{t}", type="primary", icon=":material/playlist_add:"):
-            orderbook.save(uid, market, t, rows + found)
-            st.rerun()
-        if c2.button("Add and read details with AI", key=f"ob-ai-{t}", icon=":material/auto_awesome:",
-                     help="Reads each filing's text for the size, client and delivery date the headline leaves out. "
-                          "Uses your AI allowance (one request per order)."):
-            with st.spinner(f"Reading {min(len(found), 20)} filings"):
-                filled = [orderbook.ai_details(r, comp["name_en"]) for r in found[:20]] + found[20:]
-            orderbook.save(uid, market, t, rows + filled)
+    if missing:
+        c1, c2 = st.columns([3, 1.3], vertical_alignment="center")
+        c1.caption(f"Orders are added from filings automatically, with size, client and delivery date read from the "
+                   f"headline. {len(missing)} still miss a detail the headline didn't give.")
+        if c2.button(f"Read {min(len(missing), 20)} filings with AI", key=f"ob-ai-{t}", icon=":material/auto_awesome:",
+                     help="Reads each filing's text for the missing size, client or delivery date. Uses your AI "
+                          "allowance (one request per order). Details you typed yourself are kept."):
+            with st.spinner(f"Reading {min(len(missing), 20)} filings"):
+                done = {r["uid"]: orderbook.ai_details(r, comp["name_en"]) for r in missing[:20]}
+            orderbook.save(uid, market, t, [done.get(r.get("uid"), r) for r in rows])
             st.rerun()
 
     st.caption("Edit any cell, add a row at the bottom for an order you know about, then Save. Size is in millions.")

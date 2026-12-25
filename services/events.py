@@ -18,10 +18,18 @@ log = logging.getLogger(__name__)
 EVENT_CATEGORIES = {"meeting", "dividend", "earnings", "capital", "mna", "buyback", "periodic", "other"}
 MONTHS = {m: i for i, m in enumerate(["january", "february", "march", "april", "may", "june", "july", "august",
                                       "september", "october", "november", "december"], 1)}
+SHORT = {k[:3]: v for k, v in MONTHS.items()}
 LABELS = [(("general meeting", "agm", "egm", "shareholders' meeting", "meeting of shareholders"), "General meeting"),
           (("record date", "cut-off date", "ex-dividend", "ex dividend"), "Record date"),
           (("payment date", "payable", "paid on", "to be paid"), "Payment date"),
-          (("results", "earnings", "financial statements will", "announcement of"), "Results release"),
+          (("results", "earnings", "financial statements will", "announcement of", "interim report", "half-year report",
+            "half year report", "half-year financial report", "year-end report", "year end report", "quarterly report",
+            "business review", "financial statements bulletin", "annual report", "q1 report", "q2 report", "q3 report",
+            "q4 report", "financial calendar", "will publish", "to publish", "publishes its", "delårsrapport",
+            "bokslutskommuniké", "osavuosikatsaus", "tilinpäätöstiedote", "kwartaalcijfers", "실적발표", "決算発表"),
+           "Results release"),
+          (("webcast", "conference call", "earnings call", "results presentation", "audiocast"), "Results call"),
+          (("capital markets day", "investor day", "cmd "), "Capital markets day"),
           (("subscription", "offer period", "tender period"), "Subscription period"),
           (("listing date", "listed on", "trading will commence"), "Listing date")]
 PROMPT = """From this stock-exchange filing, list future dates that investors would want in a calendar:
@@ -53,6 +61,18 @@ def _regex_dates(text: str) -> list[tuple[date, str]]:
                 found.append((date(int(m[1]), int(m[2]), int(m[3])), label))
             except ValueError:
                 pass
+        for m in re.finditer(r"(?<![\d.])(\d{1,2})\.(\d{1,2})\.(\d{4})", low):        # Nordic 12.2.2027
+            try:
+                found.append((date(int(m[3]), int(m[2]), int(m[1])), label))
+            except ValueError:
+                pass
+        for m in re.finditer(r"(\d{1,2})(?:st|nd|rd|th)? (jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\.? (\d{4})", low):
+            found.append((date(int(m[3]), SHORT[m[2][:3]], int(m[1])), label))
+        for m in re.finditer(r"(jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\.? (\d{1,2}),? (\d{4})", low):
+            found.append((date(int(m[3]), SHORT[m[1][:3]], int(m[2])), label))
+        for m in re.finditer(r"(\d{1,2})(?:st|nd|rd|th) (january|february|march|april|may|june|july|august|september|"
+                             r"october|november|december),? (\d{4})", low):
+            found.append((date(int(m[3]), MONTHS[m[2]], int(m[1])), label))
     return found
 
 
@@ -84,13 +104,17 @@ def _llm_dates(row: dict) -> list[tuple[date, str]] | None:
 
 def refresh(limit: int = 15) -> int:
     """Worker: scan new overviews of watched companies for dates."""
+    _rescan_once()
     with get_engine().connect() as conn:
         watched = [tuple(r) for r in conn.execute(select(watchlist.c.market, watchlist.c.ticker).distinct())]
         if not watched:
             return 0
         cond = or_(*[and_(filings.c.market == m, filings.c.ticker == t) for m, t in watched])
+        # filings with an overview, or whose title itself names a date (e.g. "Q4 report on 12 February 2027")
         rows = [dict(r) for r in conn.execute(select(filings).where(
-            cond, filings.c.summary_en.is_not(None), filings.c.filed_date >= date.today() - timedelta(days=120),
+            cond, or_(filings.c.summary_en.is_not(None), filings.c.title_en.regexp_match(r"\d{4}")
+                      if get_engine().dialect.name == "postgresql" else filings.c.title_en.like("%20%")),
+            filings.c.filed_date >= date.today() - timedelta(days=120),
             filings.c.uid.not_in(select(events_scanned.c.uid))).order_by(filings.c.filed_date.desc()).limit(limit * 3)).mappings()]
     done = 0
     for row in rows:
@@ -99,9 +123,11 @@ def refresh(limit: int = 15) -> int:
         if categorize(row["title_en"], row["title_local"]) not in EVENT_CATEGORIES:
             _mark(row["uid"])
             continue
-        found = _llm_dates(row)
+        title_dates = _regex_dates(f'{row["title_en"] or ""}\n{row.get("title_local") or ""}')
+        found = _llm_dates(row) if (row.get("summary_en") or row.get("body_en")) else None
         if found is None:
             found = _regex_dates("\n".join(x for x in (row.get("summary_en"), row.get("body_en")) if x))
+        found = list(found) + [d for d in title_dates if d[0] not in {x[0] for x in found}]
         with get_engine().begin() as conn:
             conn.execute(delete(events).where(events.c.uid == row["uid"]))
             for day, label in {(d, l) for d, l in found if d >= row["filed_date"]}:
@@ -110,6 +136,18 @@ def refresh(limit: int = 15) -> int:
         _mark(row["uid"])
         done += 1
     return done
+
+
+def _rescan_once() -> None:
+    """After the results-date patterns were widened (v55), look again at recent filings where nothing was found."""
+    from core.usage import get_state, set_state
+    if get_state("events_rescan") == "v55":
+        return
+    with get_engine().begin() as conn:
+        recent = select(filings.c.uid).where(filings.c.filed_date >= date.today() - timedelta(days=120))
+        conn.execute(delete(events_scanned).where(events_scanned.c.uid.in_(recent),
+                                                  events_scanned.c.uid.not_in(select(events.c.uid))))
+    set_state("events_rescan", "v55")
 
 
 def _mark(uid: str) -> None:

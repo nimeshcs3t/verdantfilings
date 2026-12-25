@@ -22,7 +22,21 @@ WIRES = re.compile(r"business ?wire|pr ?newswire|globe ?newswire|cision|accesswi
                    r"eqs|dgap|ritzau|newsweb|euronext|nasdaq omx|investegate|rns\b|marketwired|prweb|einpresswire|"
                    r"newswire|korea ?newswire|press release", re.I)
 KIND_COLOUR = {"Company news": "var(--ink)", "Press releases": "#4DD0E1", "My websites": "#9CCC65", "Investor pages": "var(--pine)", "IR emails": "#FFD24D",
-               "Local news": "var(--cyan)", "Defence": "#FF8A65", "Tel Aviv (TV10)": "#C792EA", "Substack": "#33D17A"}
+               "Local news": "var(--cyan)", "Defence": "#FF8A65", "Tel Aviv (TV10)": "#C792EA", "Substack": "#33D17A",
+               "Company website": "#80CBC4", "Filings": "#FFB000"}
+
+
+def hidden_sources(user_id: str) -> set:
+    """Websites and outlets you chose never to see in News and Today's headlines."""
+    from services import settings as settings_svc
+    return set(settings_svc.get(user_id).get("news_hidden") or [])
+
+
+def drop_hidden(items: list[dict], hidden: set) -> list[dict]:
+    if not hidden:
+        return items
+    low = {h.lower() for h in hidden}
+    return [i for i in items if (i.get("source") or "").lower() not in low]
 
 
 def _now() -> datetime:
@@ -52,6 +66,70 @@ def ir_items(pairs: tuple, days: int = 60) -> list[dict]:
                     "market": r["market"], "title": r["title_en"] or r["title_local"] or "",
                     "title_local": r["title_local"] if r["title_local"] != r["title_en"] else "",
                     "link": r["url"] or "", "source": r["filer"] or r["company_name"],
+                    "published": when or datetime.combine(r["filed_date"], datetime.min.time(), timezone.utc)})
+    return out
+
+
+def stored_page_items(cos: dict, days: int = 120) -> list[dict]:
+    """Dated entries already read from each company's investor page and newsroom (kept by the worker)."""
+    from services import irwatch
+    watched = irwatch.watched()
+    since = (_now() - timedelta(days=days)).date().isoformat()
+    out = []
+    for (m, t), name in cos.items():
+        for page, label in (("", "Investor page"), ("#news", "Newsroom")):
+            e = watched.get(f"{m}:{t}{page}")
+            for i in (e or {}).get("items") or []:
+                if not isinstance(i, dict) or not i.get("date") or i["date"] < since or not i.get("link"):
+                    continue
+                try:
+                    when = datetime.fromisoformat(i["date"])
+                except ValueError:
+                    continue
+                out.append({"kind": "Investor pages", "company": t, "market": m, "title": i.get("title") or "",
+                            "link": i["link"], "source": f"{name} {label.lower()}", "date_only": len(i["date"]) <= 10,
+                            "published": when if when.tzinfo else when.replace(tzinfo=timezone.utc)})
+    return out
+
+
+@st.cache_data(ttl=3 * 3600, show_spinner=False, max_entries=300)
+def company_site_items(urls: tuple, name: str, ticker: str, market: str) -> list[dict]:
+    """News from the company's own website, investor page and newsroom: read live from each page, and from Google's
+    index of the site (which also covers sites built with scripts that can't be read directly)."""
+    from urllib.parse import urlparse
+    from services.news import google_news
+    out, domains = [], set()
+    for label, url in urls:
+        if not url:
+            continue
+        domains.add(urlparse(url if "//" in url else f"https://{url}").netloc.lower().removeprefix("www."))
+        for i in site_items(url, f"{name} {label.lower()}", ""):
+            out.append({**i, "kind": "Company website", "company": ticker, "market": market})
+    for d in sorted(x for x in domains if x):
+        for i in google_news(f"site:{d}", limit=40):
+            out.append({**i, "kind": "Company website", "company": ticker, "market": market,
+                        "source": i.get("source") or d})
+    return out
+
+
+def company_filings_items(market: str, ticker: str, days: int = 365) -> list[dict]:
+    """The company's own filings (exchange releases) as stream items."""
+    since = (_now() - timedelta(days=days)).date()
+    with get_engine().connect() as conn:
+        rows = conn.execute(select(filings.c.uid, filings.c.title_en, filings.c.title_local, filings.c.url,
+                                   filings.c.filer, filings.c.filed_date, filings.c.created_at)
+                            .where(filings.c.market == market, filings.c.ticker == ticker, filings.c.filed_date >= since,
+                                   ~filings.c.uid.like("%:WEB:%"), ~filings.c.uid.like("%:MAIL:%"))
+                            .order_by(filings.c.filed_date.desc()).limit(200)).mappings().all()
+    out = []
+    for r in rows:
+        when = r["created_at"] if r["created_at"] and r["created_at"].date() == r["filed_date"] else None
+        if when is not None and when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        out.append({"kind": "Filings", "company": ticker, "market": market,
+                    "title": r["title_en"] or r["title_local"] or "",
+                    "title_local": r["title_local"] if r["title_local"] != r["title_en"] else "",
+                    "link": r["url"] or "", "source": r["filer"] or "Exchange filing", "date_only": when is None,
                     "published": when or datetime.combine(r["filed_date"], datetime.min.time(), timezone.utc)})
     return out
 
@@ -136,6 +214,8 @@ def _collect(user: dict, kinds: list[str], cos: dict, per_company: int) -> tuple
         complete &= not late
     if "Investor pages" in kinds or "IR emails" in kinds:
         items += [i for i in ir_items(tuple(cos)) if i["kind"] in kinds]
+        if "Investor pages" in kinds:            # what's on each watched page now, not only links added since
+            items += stored_page_items(cos)
         if "IR emails" in kinds:
             from services import irmail
             items += [{**i, "kind": "IR emails", "company": ""} for i in irmail.unmatched()]
